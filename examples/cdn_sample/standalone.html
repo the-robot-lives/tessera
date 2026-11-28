@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>tessera cdn sample — tsr-footer-brand standalone island</title>
+    <!--
+      Standalone island-consumption check for the wave-1 pilot element
+      <tsr-footer-brand>. This is the exact consumption path a Hologram-free
+      host uses: fetch cdn-dist/manifest.json, resolve the sha dir, inject a
+      module <script> (with subresource integrity from the manifest) for the
+      component bundle, then drive the element from plain HTML.
+
+      Build the bundle first (from the repo root):
+        mix tessera.cdn_bundles
+      Then serve the REPO ROOT statically (the page fetches
+      ../priv/js/cdn-dist/manifest.json relative to this file), e.g.:
+        python3 -m http.server 5590      # from the repo root
+      and open http://localhost:5590/examples/cdn_sample/standalone.html
+
+      PASS/FAIL lines print into the page; the WTR suite
+      (test/tsr_footer_brand_test.mjs) carries the automated assertions for
+      the same element source.
+    -->
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 2rem; }
+      #report li { margin: 0.25rem 0; }
+      .pass { color: #0e7a5f; }
+      .fail { color: #b3123a; }
+      tsr-footer-brand { border: 1px dashed #999; padding: 4px; display: block; }
+    </style>
+  </head>
+  <body>
+    <h1>tsr-footer-brand — CDN island smoke</h1>
+    <ul id="report"></ul>
+
+    <tsr-footer-brand align="start" id="plain"></tsr-footer-brand>
+    <tsr-footer-brand
+      id="preset"
+      theme="light"
+      palette="accent"
+    ></tsr-footer-brand>
+    <tsr-footer-brand
+      id="themed"
+      theme="light"
+      palette="accent"
+      prefix=""
+      suffix=""
+      brand="Derobot"
+      target="_blank"
+      href="https://derobot.is"
+      style="--tsr-footer-brand-fg: #334; --tsr-footer-brand-brand-color: #b3123a"
+    ></tsr-footer-brand>
+
+    <script type="module">
+      const report = document.getElementById("report");
+      const check = (name, ok, extra = "") => {
+        const li = document.createElement("li");
+        li.className = ok ? "pass" : "fail";
+        li.textContent = `${ok ? "PASS" : "FAIL"} — ${name}${extra ? ` (${extra})` : ""}`;
+        report.append(li);
+      };
+
+      try {
+        const manifest = await fetch("../priv/js/cdn-dist/manifest.json").then((r) => r.json());
+        check("manifest fetched", true, `sha ${manifest.sha}`);
+        const rel = "components/tsr-footer-brand.js";
+        const integrity = manifest.integrity?.[rel];
+        check("manifest integrity entry present", !!integrity, integrity);
+
+        const src = `${manifest.baseUrl}${rel}`;
+        const script = document.createElement("script");
+        script.type = "module";
+        script.src = src;
+        if (integrity) {
+          script.integrity = integrity;
+          script.crossOrigin = "anonymous";
+        }
+        const loaded = new Promise((resolve, reject) => {
+          script.onload = resolve;
+          script.onerror = () => reject(new Error(`script load failed: ${src}`));
+        });
+        document.head.append(script);
+        await loaded;
+        await customElements.whenDefined("tsr-footer-brand");
+
+        const plain = document.getElementById("plain");
+        const root = plain.shadowRoot.querySelector("[data-cy=tsr-footer-brand-root]");
+        const link = plain.shadowRoot.querySelector("[data-cy=tsr-footer-brand-link]");
+        check("default line renders", root?.textContent.includes("A The Robot Lives Joint"));
+        check("default href", link?.getAttribute("href") === "https://derobot.is");
+        check(
+          "dark default brand color",
+          getComputedStyle(link).color === "rgb(110, 231, 199)",
+          getComputedStyle(link).color,
+        );
+
+        const preset = document.getElementById("preset");
+        const presetLink = preset.shadowRoot.querySelector("[data-cy=tsr-footer-brand-link]");
+        check(
+          "light+accent preset color",
+          getComputedStyle(presetLink).color === "rgb(14, 122, 95)",
+          getComputedStyle(presetLink).color,
+        );
+
+        const themed = document.getElementById("themed");
+        const themedLink = themed.shadowRoot.querySelector("[data-cy=tsr-footer-brand-link]");
+        check("suppress-on-empty prefix/suffix", themed.shadowRoot.textContent.trim() === "Derobot");
+        check("_blank rel", themedLink?.getAttribute("rel") === "noopener noreferrer");
+        check(
+          "light+accent preset color",
+          getComputedStyle(themedLink).color === "rgb(14, 122, 95)",
+          getComputedStyle(themedLink).color,
+        );
+        check(
+          "public CSS var override beats preset",
+          getComputedStyle(themedLink).color === "rgb(179, 18, 58)",
+          getComputedStyle(themedLink).color,
+        );
+      } catch (err) {
+        check("island load", false, String(err));
+      }
+    </script>
+  </body>
+</html>
