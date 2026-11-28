@@ -113,3 +113,69 @@ export class BusClient {
   notify(payload?: Record<string, unknown>): Promise<BusResult>;
   upload(payload?: Record<string, unknown>): Promise<BusResult>;
 }
+
+// ---------------------------------------------------------------------------
+// Universal-bus phase 2 — v2 REST transport (bus-v2.mjs)
+// ---------------------------------------------------------------------------
+
+/** Tessera §5 kind → primary v2 operation (payload.operation overrides). */
+export const DEFAULT_OPERATION: Readonly<Record<string, string>>;
+
+/** Standard v2 operation inventory (tobor-kit bus/models.ts BusOperationMap). */
+export const OPERATIONS: readonly string[];
+
+export interface HttpBusTransportOptions {
+  baseUrl?: string;
+  scope?: string;
+  fetchImpl?: typeof fetch;
+  headers?: () => Record<string, string> | Promise<Record<string, string>>;
+  pollIntervalMs?: number;
+  onSubscriptionError?: (error: unknown) => void;
+  onResyncRequired?: (topic: string) => void | Promise<void>;
+}
+
+export interface BusEventFrame {
+  id: string;
+  topic: string;
+  payload: Record<string, unknown>;
+  sequence: number;
+}
+
+/** v2 dispatch transport; drop-in for BusClient's transport seam. */
+export class HttpBusTransport implements BusTransport {
+  constructor(options?: HttpBusTransportOptions);
+  get name(): string;
+  send(kind: string, message: BusEnvelope): Promise<BusResult>;
+  manifest(): Promise<Record<string, unknown>>;
+  subscribe(topic: string, listener: (event: BusEventFrame) => void): () => void;
+}
+
+export class BusRequestError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly retryable: boolean;
+  readonly retryAfterMs?: number;
+  readonly idempotencyKey?: string;
+  constructor(code: string, message: string, status: number, retryable?: boolean, retryAfterMs?: number, idempotencyKey?: string);
+}
+
+// ---------------------------------------------------------------------------
+// SSE framing (sse.mjs) — faithful port of tobor-kit web/src/sse.ts
+// ---------------------------------------------------------------------------
+
+export interface SseFrame {
+  event: string;
+  data: string;
+  id?: string;
+}
+
+export class SseParser {
+  push(chunk: string): SseFrame[];
+  flush(): SseFrame[];
+}
+
+export function readSseStream(
+  body: ReadableStream<Uint8Array>,
+  onFrame: (frame: SseFrame) => void,
+  signal?: AbortSignal,
+): Promise<void>;
