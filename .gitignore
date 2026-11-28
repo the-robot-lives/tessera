@@ -6,6 +6,8 @@ erl_crash.dump
 *.ez
 node_modules/
 /priv/js/dist/
+# CDN bundle output (mix tessera.cdn_bundles) — build artifact, like tobor-kit's cdn-dist
+/priv/js/cdn-dist/
 .claude/worktrees/
 .tmp/
 .DS_Store
