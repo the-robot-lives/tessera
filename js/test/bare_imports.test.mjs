@@ -20,3 +20,26 @@ describe("bare-import resolution from outside node_modules ancestors", () => {
   });
 });
 
+describe("function-valued assertion args fail fast (gap-3 hang guard)", () => {
+  it("safeExpect stringifies a function-valued actual and throws immediately", () => {
+    function myFn() { return 1; }
+    const started = performance.now();
+    let err;
+    try {
+      safeExpect(myFn).to.equal("never-matches");
+    } catch (e) {
+      err = e;
+    }
+    expect(err, "safeExpect should have thrown").to.exist;
+    expect(String(err.message)).to.include("[Function myFn]");
+    // Pre-fix, the clone failure hung the whole session for 120s; post-fix the
+    // assertion throws synchronously.
+    expect(performance.now() - started).to.be.lessThan(2000);
+  });
+
+  it("safeExpect still passes normal assertions through chai", () => {
+    safeExpect(42).to.equal(42);
+    safeExpect({ a: 1 }).to.deep.equal({ a: 1 });
+    safeExpect("x").to.be.a("string");
+  });
+});

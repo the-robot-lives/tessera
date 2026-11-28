@@ -5,6 +5,8 @@
 // against the SAME contract and helpers. Not a test file (no `.test.mjs`
 // suffix), so WTR never picks it up as a suite. See docs/notes/test-tiering.md.
 
+import { expect } from "@open-wc/testing";
+
 export const PLAIN_TAG = "tsr-el-plain";
 export const LIT_TAG = "tsr-el-lit";
 
@@ -33,4 +35,35 @@ export function captureWarns(fn) {
     console.warn = original;
   }
   return warns;
+}
+// Gap-3 follow-up: a function-valued assertion argument (e.g. `expect(fn).to
+// .equal(x)`) makes chai put the function on the AssertionError; the WTR
+// browser→driver error bridge cannot structured-clone functions, so the
+// session never reports and hangs to the 120s timeout. safeExpect wraps chai
+// `expect` and stringifies function-valued arguments BEFORE chai sees them,
+// so such assertions fail fast with a readable message instead of hanging.
+function sanitizeValue(value) {
+  if (typeof value === "function") {
+    return `[Function ${value.name || "anonymous"}]`;
+  }
+  return value;
+}
+
+function wrapAssertion(obj) {
+  return new Proxy(obj, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop);
+      if (typeof value === "function") {
+        return (...args) => wrapAssertion(value.apply(target, args.map(sanitizeValue)));
+      }
+      if (value !== null && typeof value === "object") {
+        return wrapAssertion(value);
+      }
+      return value;
+    },
+  });
+}
+
+export function safeExpect(actual, message) {
+  return wrapAssertion(expect(sanitizeValue(actual), message));
 }
