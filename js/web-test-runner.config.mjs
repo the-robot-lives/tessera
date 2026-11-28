@@ -8,9 +8,84 @@
 // cwd (js/). The default run is the FULL suite; `--group fast` is the
 // per-change FAST subset (behavior-defining core). The per-host Lit matrix and
 // cross-module-copy redundancy (*.lit.test.mjs / *.copies.test.mjs) are FULL-only.
+// FULL-only per-host Lit matrix and cross-module-copy redundancy are listed in
+// the groups below.
+import path from "node:path";
+
+import { createRequire } from "node:module";
+
+const rootDir = new URL("..", import.meta.url).pathname;
+const jsDir = path.dirname(new URL(import.meta.url).pathname);
+const require = createRequire(new URL("./package.json", import.meta.url));
+
+// Gap-3 (wtr bare-import resolution): the built-in nodeResolve walks up from
+// the IMPORTING file, so element files outside a js/ descendant (e.g.
+// examples/**/*.mjs) cannot resolve bare `lit` — js/node_modules is not one
+// of their ancestors. This plugin resolves bare specifiers (no ./ ../ /)
+// against js/node_modules and @noizu/tessera-core against the workspace
+// source (priv/js/src), returning rootDir-relative server paths. Scoped to
+// bare specifiers only, so relative imports and the built-in resolver's
+// handling of node_modules-internal files are untouched (first-string-wins
+// across plugins in config order; user plugins run before the built-in).
+function toServerPath(resolved) {
+  // Reproduce the built-in adapter's browser-path encoding EXACTLY
+  // (@web/dev-server-rollup rollupAdapter.js): realpath'ed paths outside
+  // rootDir (a symlinked worktree node_modules resolves into the main
+  // checkout) must use the /__wds-outside-root__/<depth>/ URL — any other
+  // spelling of the same file is a SECOND module identity, i.e. a duplicate
+  // copy of lit in the page.
+  const normalized = path.normalize(resolved);
+  const rootWithSep = rootDir.endsWith(path.sep) ? rootDir : rootDir + path.sep;
+  if (!normalized.startsWith(rootWithSep)) {
+    const rel = path.relative(rootDir, normalized);
+    const dirUp = `..${path.sep}`;
+    const lastDirUpIndex = rel.lastIndexOf(dirUp) + 3;
+    const dirUpStrings = rel.substring(0, lastDirUpIndex).split(path.sep);
+    const importPath = rel.substring(lastDirUpIndex).split(path.sep).join("/");
+    return `/__wds-outside-root__/${dirUpStrings.length - 1}/${importPath}`;
+  }
+  return "/" + normalized.substring(rootWithSep.length).split(path.sep).join("/");
+}
+
+const TESSERA_CORE = "@noizu/tessera-core";
+const TESSERA_CORE_SUBPATHS = new Set([
+  "bridge", "define", "events", "element", "behaviors", "bus", "tags", "react",
+]);
+
+const bareImportsFromJsNodeModules = {
+  name: "bare-imports-from-js-node-modules",
+  resolveImport({ source, context }) {
+    // Only importers whose ancestor walk misses js/node_modules (examples/,
+    // priv/, anything outside the js tree) need us. Files under js/ — tests
+    // AND everything inside node_modules — keep the built-in resolver, whose
+    // ESM/browser export conditions differ from require.resolve's node
+    // conditions (intercepting them yields duplicate/CJS modules; e.g. react
+    // resolves to its CJS entry and react.test.mjs dies).
+    if (typeof source !== "string") return undefined;
+    const importerPath = context?.path ?? "";
+    if (importerPath.startsWith("/js/")) return undefined;
+    if (source === TESSERA_CORE) return "/priv/js/src/index.mjs";
+    if (source.startsWith(`${TESSERA_CORE}/`)) {
+      const sub = source.slice(TESSERA_CORE.length + 1);
+      if (sub === "package.json") return "/priv/js/package.json";
+      if (TESSERA_CORE_SUBPATHS.has(sub)) return `/priv/js/src/${sub}.mjs`;
+      return undefined;
+    }
+    if (!/^[^./]/.test(source) || source.includes("://")) return undefined;
+    let resolved;
+    try {
+      resolved = require.resolve(source);
+    } catch {
+      return undefined;
+    }
+    return toServerPath(resolved);
+  },
+};
+
 export default {
-  rootDir: new URL("..", import.meta.url).pathname,
+  rootDir,
   nodeResolve: true,
+  plugins: [bareImportsFromJsNodeModules],
   // FULL suite (default `npm test`): every test file, incl. the host matrix +
   // cross-copy hardening. helpers.mjs is not a `.test.mjs` so it is never run.
   files: ["test/**/*.test.mjs"],
