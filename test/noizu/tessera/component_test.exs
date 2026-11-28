@@ -1080,4 +1080,62 @@ defmodule Noizu.Tessera.ComponentTest do
       end
     end
   end
+
+  describe "tag_aliases (dual-tag registry, docs/TAG-MIGRATION.md)" do
+    test "declared aliases land on the spec and manifest" do
+      mod =
+        compile_source(
+          "tag: \"inline-card-v2\", js: \"inline_card.mjs\", tag_aliases: [\"inline-card\"]",
+          ""
+        )
+
+      spec = mod.__tessera_spec__()
+      assert spec.tag == "inline-card-v2"
+      assert spec.tag_aliases == ["inline-card"]
+
+      assert %{"tag_aliases" => ["inline-card"]} =
+               Spec.to_manifest_map(spec) |> Map.take(["tag_aliases"])
+    end
+
+    test "aliases default to [] and the manifest key stays absent" do
+      mod = compile_source("tag: \"inline-plain\", js: \"inline_plain.mjs\"", "")
+      spec = mod.__tessera_spec__()
+      assert spec.tag_aliases == []
+      refute Map.has_key?(Spec.to_manifest_map(spec), "tag_aliases")
+    end
+
+    test "rejects an alias equal to the component's own tag" do
+      assert_raise CompileError, ~r/cannot contain the component's own tag/, fn ->
+        compile_source(
+          "tag: \"inline-same\", js: \"inline_same.mjs\", tag_aliases: [\"inline-same\"]",
+          ""
+        )
+      end
+    end
+
+    test "rejects non-grammar aliases" do
+      assert_raise CompileError, ~r/invalid tessera tag/, fn ->
+        compile_source(
+          "tag: \"inline-gram\", js: \"inline_gram.mjs\", tag_aliases: [\"Not-A-Tag\"]",
+          ""
+        )
+      end
+    end
+
+    test "rejects a non-list tag_aliases" do
+      assert_raise CompileError, ~r/must be a list of kebab-case tag strings/, fn ->
+        compile_source("tag: \"inline-type\", js: \"inline_type.mjs\", tag_aliases: \"nope\"", "")
+      end
+    end
+
+    test "dedupes repeated aliases" do
+      mod =
+        compile_source(
+          "tag: \"inline-dup-v2\", js: \"inline_dup.mjs\", tag_aliases: [\"inline-dup\", \"inline-dup\"]",
+          ""
+        )
+
+      assert mod.__tessera_spec__().tag_aliases == ["inline-dup"]
+    end
+  end
 end

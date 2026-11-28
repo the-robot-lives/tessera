@@ -113,3 +113,43 @@ export class BusClient {
   notify(payload?: Record<string, unknown>): Promise<BusResult>;
   upload(payload?: Record<string, unknown>): Promise<BusResult>;
 }
+
+// -- tags.mjs (dual-tag registry / legacy aliases) --------------------------
+
+/** Record legacy alias tags for canonical `tag` without defining anything. */
+export function registerTagAliases(tag: string, aliases: string[]): void;
+
+/** The canonical tag owning `tag` (identity when canonical or unknown). */
+export function canonicalTagFor(tag: string): string;
+
+/** Alias tags registered for canonical `tag`; `[]` when none. */
+export function aliasesFor(tag: string): string[];
+
+/**
+ * Define `ctor` as canonical `tag` via `defineOnce`, then register each
+ * legacy alias tag as a distinct subclass of the owner — old islands keep
+ * rendering during an old → *-v2 rename cutover.
+ */
+export function defineTagWithAliases(
+  tag: string,
+  ctor: CustomElementConstructor,
+  aliases: string[],
+): CustomElementConstructor | undefined;
+
+// -- react.mjs (React adapter; react is an OPTIONAL peer) -------------------
+
+export interface TesseraComponentOptions {
+  /** Canonical tag the element is registered under (caller registers first). */
+  tag: string;
+  /** The element class (parity with the tobor-kit wrapper shape). */
+  elementClass?: CustomElementConstructor;
+  /** The React namespace (`import * as React`) — never imported here. */
+  react: any;
+  /** Callback-prop name → composed CustomEvent name. */
+  events?: Record<string, string>;
+  /** Prop carrying the JSON object routed to the `tsr-props` attribute. */
+  tsrPropsKey?: string;
+}
+
+/** Build a forwarded-ref React component around a tessera element. */
+export function createTesseraComponent(options: TesseraComponentOptions): any;

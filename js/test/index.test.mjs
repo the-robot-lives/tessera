@@ -23,6 +23,12 @@ describe("@noizu/tessera-core index", () => {
       "normalizeActionName",
       "normalizeParams",
       "runPipeline",
+      // Wave-0 part 2 — dual-tag registry + React adapter surface
+      "registerTagAliases",
+      "canonicalTagFor",
+      "aliasesFor",
+      "defineTagWithAliases",
+      "createTesseraComponent",
     ]) {
       expect(core[name], `export "${name}"`).to.exist;
     }

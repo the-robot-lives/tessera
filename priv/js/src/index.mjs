@@ -13,3 +13,5 @@ export { behaviors } from "./behaviors.mjs";
 export { TesseraElement } from "./element.mjs";
 export { makeSnapshot, normalizeActionName, normalizeParams, runPipeline } from "./pipeline.mjs";
 export { BusClient, noneTransport, envelope } from "./bus.mjs";
+export { registerTagAliases, canonicalTagFor, aliasesFor, defineTagWithAliases } from "./tags.mjs";
+export { createTesseraComponent } from "./react.mjs";
