@@ -47,6 +47,9 @@ export default {
         "test/bus.test.mjs",
         "test/define.test.mjs",
         "test/index.test.mjs",
+        // Wave-0 part 2 — dual-tag alias registry + React adapter.
+        "test/tags.test.mjs",
+        "test/react.test.mjs",
         // lit-parity #96: render_root: :light (BoE need #1).
         "test/light_dom.test.mjs",
         // lit-parity #63: keyed {%for} → repeat (BoE need #2).

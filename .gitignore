@@ -15,3 +15,4 @@ node_modules/
 # Generated at compile time next to each component .mjs
 *.contract.generated.mjs
 /tmp/
+js/test/fixtures/react.vendor.mjs

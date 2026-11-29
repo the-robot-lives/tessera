@@ -36,6 +36,14 @@
       "types": "./index.d.ts",
       "default": "./src/bus.mjs"
     },
+    "./tags": {
+      "types": "./index.d.ts",
+      "default": "./src/tags.mjs"
+    },
+    "./react": {
+      "types": "./index.d.ts",
+      "default": "./src/react.mjs"
+    },
     "./bus-v2": {
       "types": "./index.d.ts",
       "default": "./src/bus-v2.mjs"
@@ -55,10 +63,14 @@
     "registry": "https://npm.noizu.com/"
   },
   "peerDependencies": {
-    "lit": "^3.0.0"
+    "lit": "^3.0.0",
+    "react": ">=18"
   },
   "peerDependenciesMeta": {
     "lit": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   }
