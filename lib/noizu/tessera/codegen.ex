@@ -158,12 +158,13 @@ defmodule Noizu.Tessera.Codegen do
     |> then(&"{#{&1}}")
   end
 
-  defp slot_names(%Spec{} = spec) do
-    case spec.slots do
-      [] -> ["default"]
-      slots -> Enum.map(slots, & &1.name)
-    end
-  end
+  # The contract's `slots` array mirrors the spec's DECLARED slots exactly —
+  # an element that declares none gets `[]`, never an implied "default". An
+  # undeclared-slot projection claim in the wire contract would let a host
+  # believe content it renders inside the element is being projected when the
+  # element has no `<slot>` to project into (render_root :light components
+  # attach children to the DOM directly, bypassing slotting altogether).
+  defp slot_names(%Spec{} = spec), do: Enum.map(spec.slots, & &1.name)
 
   defp inline_list([]), do: "[]"
 

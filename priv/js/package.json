@@ -44,6 +44,14 @@
       "types": "./index.d.ts",
       "default": "./src/react.mjs"
     },
+    "./bus-v2": {
+      "types": "./index.d.ts",
+      "default": "./src/bus-v2.mjs"
+    },
+    "./sse": {
+      "types": "./index.d.ts",
+      "default": "./src/sse.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
