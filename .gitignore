@@ -20,3 +20,4 @@ node_modules/
 # checkout can vite-build the sample elements with zero mix involvement.
 !examples/cdn_sample/*.contract.generated.mjs
 /tmp/
+js/test/fixtures/react.vendor.mjs

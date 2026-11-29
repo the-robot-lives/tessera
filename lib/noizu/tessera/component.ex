@@ -85,6 +85,20 @@ defmodule Noizu.Tessera.Component do
     validate_form_associated_option!(form_associated, caller.file, caller.line)
     render_root = Keyword.get(opts, :render_root)
     validate_render_root_option!(render_root, caller.file, caller.line)
+    # Dual-tag registry (docs/TAG-MIGRATION.md): legacy tags this canonical
+    # tag keeps alive during a rename cutover. The JS runtime mirrors this via
+    # `defineTagWithAliases` (@noizu/tessera-core `tags.mjs`).
+    tag_aliases =
+      validate_tag_aliases_option!(
+        Keyword.get(opts, :tag_aliases),
+        tag,
+        caller.file,
+        caller.line
+      )
+
+    if tag_aliases != [] do
+      Module.put_attribute(caller.module, :tessera_tag_aliases, tag_aliases)
+    end
 
     # Set at EXPANSION time (not in the quoted output) so a later `use Base`
     # expansion can see it for the reverse double-use guard — quoted
@@ -970,7 +984,18 @@ defmodule Noizu.Tessera.Component do
       # (additive — see validate_form_associated_option!/4).
       form_associated:
         Module.get_attribute(env.module, :tessera_form_associated) == true or
-          (not is_nil(derived_from) and derived_from.__tessera_spec__().form_associated == true),
+          (not is_nil(derived_from) and
+             derived_from.__tessera_spec__().form_associated == true),
+      # Dual-tag registry (docs/TAG-MIGRATION.md): declared via
+      # `use …, tag_aliases: [...]`; a derived module inherits its base's
+      # aliases unless it declares its own (additive, like form_associated).
+      tag_aliases:
+        Module.get_attribute(env.module, :tessera_tag_aliases) ||
+          (if not is_nil(derived_from) and derived_from.__tessera_spec__().tag_aliases != [] do
+             derived_from.__tessera_spec__().tag_aliases
+           else
+             []
+           end),
       # lit-parity #96: `:light` renders into the element itself (no shadow
       # root). Declared via `use …, render_root: :light`; a derived module
       # inherits its base's root (its JS class extends the base class).
@@ -1815,6 +1840,51 @@ defmodule Noizu.Tessera.Component do
           "tessera :form_associated option must be a boolean (true to declare form " <>
             "participation per EXTENSION-CONTRACT.md §6.7), got: #{inspect(value)}"
     end
+  end
+
+  # Dual-tag registry (docs/TAG-MIGRATION.md): `use Noizu.Tessera.Component,
+  # tag_aliases: [...]` declares the PRIOR tags this canonical tag keeps alive
+  # during a rename cutover. Each alias must be a valid contract tag; an alias
+  # equal to the component's own tag is rejected (an alias is a PRIOR tag).
+  defp validate_tag_aliases_option!(nil, _tag, _file, _line), do: []
+
+  defp validate_tag_aliases_option!(aliases, tag, file, line) when is_list(aliases) do
+    unless Enum.all?(aliases, &is_binary/1) do
+      raise CompileError,
+        file: file,
+        line: line,
+        description:
+          "tessera :tag_aliases option must be a list of kebab-case tag strings " <>
+            "(docs/TAG-MIGRATION.md), got: #{inspect(aliases)}"
+    end
+
+    deduped =
+      aliases
+      |> Enum.uniq()
+      |> Enum.map(fn
+        ^tag ->
+          raise CompileError,
+            file: file,
+            line: line,
+            description:
+              "tessera :tag_aliases cannot contain the component's own tag #{inspect(tag)} " <>
+                "(an alias is a PRIOR tag — docs/TAG-MIGRATION.md)"
+
+        alias ->
+          Noizu.Tessera.Spec.validate!(:tag, alias, %{}, file, line)
+          alias
+      end)
+
+    deduped
+  end
+
+  defp validate_tag_aliases_option!(value, _tag, file, line) do
+    raise CompileError,
+      file: file,
+      line: line,
+      description:
+        "tessera :tag_aliases option must be a list of kebab-case tag strings " <>
+          "(docs/TAG-MIGRATION.md), got: #{inspect(value)}"
   end
 
   # DSL opts arrive as the caller's AST (record_ast escapes it for the

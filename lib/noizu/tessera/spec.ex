@@ -84,7 +84,12 @@ defmodule Noizu.Tessera.Spec do
             form_associated: false,
             # lit-parity #96: :shadow (default) or :light (renders into the
             # element itself — no shadow root, no slot projection).
-            render_root: :shadow
+            render_root: :shadow,
+            # Dual-tag registry (docs/TAG-MIGRATION.md): PRIOR tags this
+            # canonical tag keeps alive during a rename cutover, declared via
+            # `use …, tag_aliases: [...]`. A derived module inherits the
+            # base's aliases unless it declares its own (additive).
+            tag_aliases: []
 
   @type attr_entry :: %{
           required(:name) => Naming.snake(),
@@ -198,7 +203,8 @@ defmodule Noizu.Tessera.Spec do
           regions: [region_entry()],
           region_overrides: [atom()],
           form_associated: boolean(),
-          render_root: :shadow | :light
+          render_root: :shadow | :light,
+          tag_aliases: [Naming.kebab()]
         }
 
   @doc """
@@ -501,6 +507,13 @@ defmodule Noizu.Tessera.Spec do
     # §8.4: present only on pinned derived modules (requirement string as
     # written), so unpinned manifests stay byte-identical.
     |> put_manifest_opt("extension_api_pin", spec.extension_api_pin)
+    # Dual-tag-registry (docs/TAG-MIGRATION.md): present only when the
+    # component declares legacy aliases, so existing manifests stay
+    # byte-identical (same opt-in key pattern as extension_api_pin).
+    |> put_manifest_opt(
+      "tag_aliases",
+      if(spec.tag_aliases == [], do: nil, else: spec.tag_aliases)
+    )
   end
 
   defp base_manifest_map(%__MODULE__{} = spec) do
