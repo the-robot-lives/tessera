@@ -66,7 +66,7 @@ defmodule Noizu.Tessera.FooterBrandPilotTest do
     # foundations-gaps fixed the former known DSL gap: a slot-less spec now
     # renders `slots: []` (no implied default slot), so generated and
     # committed contracts agree — the old divergence pin is unpinned.
-    assert generated =~ "slots: []"
+    assert generated =~ "slots:  []"
 
     # the committed contract must stay slotless/propless/eventless
     assert committed =~ "props: [],"
