@@ -63,13 +63,10 @@ defmodule Noizu.Tessera.FooterBrandPilotTest do
     assert generated =~ "tag: \"tsr-footer-brand\""
     assert generated =~ "cy: \"tsr-footer-brand-root\""
     assert generated =~ "events: []"
-    # KNOWN DSL GAP (pilot friction, foundations backlog): the DSL spec
-    # truthfully declares NO slots (spec.slots == []), but contract_module/1
-    # renders an empty slot list as ["default"] (Codegen.slot_names/1) — the
-    # DSL cannot express a slot-less component. The committed island contract
-    # says slots: [] because the element truly has none; this assertion pins
-    # the divergence until the generator is fixed.
-    assert generated =~ "slots:  [\"default\"]"
+    # foundations-gaps fixed the former known DSL gap: a slot-less spec now
+    # renders `slots: []` (no implied default slot), so generated and
+    # committed contracts agree — the old divergence pin is unpinned.
+    assert generated =~ "slots: []"
 
     # the committed contract must stay slotless/propless/eventless
     assert committed =~ "props: [],"

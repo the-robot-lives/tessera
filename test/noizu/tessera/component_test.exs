@@ -1046,6 +1046,57 @@ defmodule Noizu.Tessera.ComponentTest do
     end
   end
 
+  describe "dangerous .prop sink denylist (TESSER-030)" do
+    test "each denylisted sink warns and points at unsafe_html" do
+      for prop <- ["innerHTML", "outerHTML", "srcdoc"] do
+        id = :erlang.unique_integer([:positive])
+
+        stderr =
+          ExUnit.CaptureIO.capture_io(:stderr, fn ->
+            compile_source(~s|tag: "sink-#{id}", js: "sink_#{id}.mjs"|, """
+            state :markup, :string, default: ""
+            template ~TSR"<iframe .#{prop}={@markup}></iframe>"
+            """)
+          end)
+
+        assert stderr =~ "tessera .#{prop}={…} targets a known XSS sink"
+        assert stderr =~ "unsafe_html(…) in markup position"
+        assert stderr =~ "lit-parity"
+      end
+    end
+
+    test "a normal property binding stays silent" do
+      id = :erlang.unique_integer([:positive])
+
+      stderr =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          compile_source(~s|tag: "sink-#{id}", js: "sink_#{id}.mjs"|, """
+          state :draft, :string, default: ""
+          template ~TSR"<input .value={@draft} />"
+          """)
+        end)
+
+      refute stderr =~ "XSS sink"
+      refute stderr =~ "tessera .value"
+    end
+
+    test "a quoted mixed-text dotted binding warns too" do
+      id = :erlang.unique_integer([:positive])
+
+      stderr =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          compile_source(~s|tag: "sink-#{id}", js: "sink_#{id}.mjs"|, """
+          state :markup, :string, default: ""
+          template ~TSR'''
+          <div .innerHTML="pre {@markup} post"></div>
+          '''
+          """)
+        end)
+
+      assert stderr =~ "tessera .innerHTML={…} targets a known XSS sink"
+    end
+  end
+
   describe "unsafe_html + guard (lit-parity #71/#66, BoE #4)" do
     alias Noizu.Tessera.Component.LitCodegen
 
@@ -1078,6 +1129,64 @@ defmodule Noizu.Tessera.ComponentTest do
       assert_raise CompileError, ~r/guard\/2 takes a dependency LIST literal first/, fn ->
         ug_js("<div>{guard(@note, @note)}</div>")
       end
+    end
+  end
+
+  describe "tag_aliases (dual-tag registry, docs/TAG-MIGRATION.md)" do
+    test "declared aliases land on the spec and manifest" do
+      mod =
+        compile_source(
+          "tag: \"inline-card-v2\", js: \"inline_card.mjs\", tag_aliases: [\"inline-card\"]",
+          ""
+        )
+
+      spec = mod.__tessera_spec__()
+      assert spec.tag == "inline-card-v2"
+      assert spec.tag_aliases == ["inline-card"]
+
+      assert %{"tag_aliases" => ["inline-card"]} =
+               Spec.to_manifest_map(spec) |> Map.take(["tag_aliases"])
+    end
+
+    test "aliases default to [] and the manifest key stays absent" do
+      mod = compile_source("tag: \"inline-plain\", js: \"inline_plain.mjs\"", "")
+      spec = mod.__tessera_spec__()
+      assert spec.tag_aliases == []
+      refute Map.has_key?(Spec.to_manifest_map(spec), "tag_aliases")
+    end
+
+    test "rejects an alias equal to the component's own tag" do
+      assert_raise CompileError, ~r/cannot contain the component's own tag/, fn ->
+        compile_source(
+          "tag: \"inline-same\", js: \"inline_same.mjs\", tag_aliases: [\"inline-same\"]",
+          ""
+        )
+      end
+    end
+
+    test "rejects non-grammar aliases" do
+      assert_raise CompileError, ~r/invalid tessera tag/, fn ->
+        compile_source(
+          "tag: \"inline-gram\", js: \"inline_gram.mjs\", tag_aliases: [\"Not-A-Tag\"]",
+          ""
+        )
+      end
+    end
+
+    test "rejects a non-list tag_aliases" do
+      assert_raise CompileError, ~r/must be a list of kebab-case tag strings/, fn ->
+        compile_source("tag: \"inline-type\", js: \"inline_type.mjs\", tag_aliases: \"nope\"", "")
+      end
+    end
+
+    test "dedupes repeated aliases" do
+      mod =
+        compile_source(
+          "tag: \"inline-dup-v2\", js: \"inline_dup.mjs\", tag_aliases: [\"inline-dup\", \"inline-dup\"]",
+          ""
+        )
+
+      assert mod.__tessera_spec__().tag_aliases == ["inline-dup"]
     end
   end
 end

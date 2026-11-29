@@ -8,18 +8,18 @@
 //
 // Unlike examples/spike_kit's elements (generated + gitignored), this file is
 // committed, so a fresh checkout can always rebuild the bundle pipeline.
+//
+// The wire contract is the DSL-GENERATED module — not a hand-written copy.
+// Its source of truth is `tsr_cdn_counter.ex` (the tessera DSL spec); the
+// generated file is committed (gitignored globally, re-included under
+// examples/cdn_sample/) and kept in lockstep with the DSL by
+// `mix tessera.contracts --check`. That keeps the vite build working on a
+// fresh checkout with zero mix involvement while removing contract drift.
 import { LitElement, html } from "lit";
 import { defineOnce, TesseraElement, emit } from "@noizu/tessera-core";
+import contract from "./tsr_cdn_counter.contract.generated.mjs";
 
-export const contract = {
-  version: 1,
-  tag: "tsr-cdn-counter",
-  attrs: [{ name: "label", key: "label", type: "string", required: false, default: "Count" }],
-  props: [],
-  events: [{ name: "count-change", detail: { count: "integer", delta: "integer" } }],
-  slots: ["default"],
-  cy: "tsr-cdn-counter-root",
-};
+export { contract };
 
 const __t = (v) => (v == null ? undefined : v);
 
