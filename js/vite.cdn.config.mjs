@@ -62,6 +62,11 @@ export default defineConfig({
         events: resolve(privSrc, "events.mjs"),
         behaviors: resolve(privSrc, "behaviors.mjs"),
         pipeline: resolve(privSrc, "pipeline.mjs"),
+        // sample elements, bundled end-to-end (core + lit inlined). Committed
+        // on purpose — spike_kit's elements are generated (gitignored).
+        "components/tsr-cdn-counter": resolve(repoRoot, "examples/cdn_sample/tsr-cdn-counter.element.mjs"),
+        // wave-1 PILOT: tobor-kit <tobor-footer-brand> ported to tessera.
+        "components/tsr-footer-brand": resolve(repoRoot, "examples/cdn_sample/tsr-footer-brand.element.mjs"),
         // sample element, bundled end-to-end (core + lit inlined). Committed
         // on purpose — spike_kit's elements are generated (gitignored).
         "components/tsr-cdn-counter": resolve(repoRoot, "examples/cdn_sample/tsr-cdn-counter.element.mjs"),
