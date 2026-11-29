@@ -44,12 +44,16 @@ export default {
   attrs:  [{ name: "display-name", key: "displayName", type: "string", required: true, default: null }],
   props:  [{ name: "tagList", type: "list", json: true, default: [] }],
   events: [{ name: "persona-select", detail: { personaId: "string", clickCount: "integer" } }],
-  slots:  ["default"],
+  slots:  ["header", "footer"],
   cy: "persona-card-root",
 };
 ```
 
 Types: `string | integer | float | boolean | list | map | any`.
+
+`slots` mirrors the spec's declared `slot "name"` entries exactly — `[]` when
+none are declared. There is no implied `"default"` slot: an element with no
+declared slot must not advertise projection surface in the wire contract.
 
 ## 3. Rendered DOM (adapter output)
 

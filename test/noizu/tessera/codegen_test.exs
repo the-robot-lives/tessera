@@ -36,7 +36,7 @@ defmodule Noizu.Tessera.CodegenTest do
       assert Codegen.contract_module(@fixture_spec) == Codegen.contract_module(@fixture_spec)
     end
 
-    test "empty spec renders empty lists, default slot and null cy" do
+    test "empty spec renders empty lists, no slots and null cy" do
       text =
         Codegen.contract_module(%Spec{
           tag: "bare-thing",
@@ -49,7 +49,7 @@ defmodule Noizu.Tessera.CodegenTest do
       assert text =~ "attrs:  []"
       assert text =~ "props:  []"
       assert text =~ "events: []"
-      assert text =~ "slots:  [\"default\"]"
+      assert text =~ "slots:  []"
       assert text =~ "cy: null"
     end
 
@@ -255,7 +255,7 @@ defmodule Noizu.Tessera.CodegenTest do
       [bare_decl] = hd(bare["modules"])["declarations"]
       assert bare_decl["cssProperties"] == []
       assert bare_decl["cssParts"] == []
-      assert bare_decl["slots"] == [%{"name" => "default"}]
+      assert bare_decl["slots"] == []
     end
   end
 
