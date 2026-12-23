@@ -28,6 +28,19 @@ function format(violations: AxeViolation[]): string {
     .join("\n");
 }
 
+// axe.min.js is read from disk ONCE per Cypress process — re-evaluating the
+// full source on every assertion costs seconds per test and risks
+// inconsistent injection state across them (robot-review 4545231968).
+let axeSource: string | null = null;
+
+function loadAxeSource(): Cypress.Chainable<string> {
+  if (axeSource !== null) return cy.wrap(axeSource, { log: false });
+  return cy.readFile("node_modules/axe-core/axe.min.js", "utf8", { log: false }).then((src) => {
+    axeSource = src as string;
+    return axeSource;
+  });
+}
+
 export const tesseraA11y = {
   /**
    * Inject axe-core into the page under test and assert zero violations.
@@ -43,10 +56,14 @@ export const tesseraA11y = {
    * assertion is exact: more or fewer nodes than pinned goes red).
    */
   expectNoAxeViolations(known: string[] = [], knownCounts?: Record<string, number>): void {
-    cy.readFile("node_modules/axe-core/axe.min.js", "utf8", { log: false }).then((src) => {
+    loadAxeSource().then((src) => {
       cy.window({ log: false }).then(async (win) => {
         const w = win as unknown as WinWithAxe;
-        w.eval(src as string);
+        w.eval(src);
+        // A CSP-blocked or failed eval must surface as a clear assertion
+        // failure, not an "undefined is not a function" TypeError from the
+        // non-null assertion below (robot-review 4545251102).
+        expect(w.axe, "axe-core was injected onto the AUT window").to.not.eq(undefined);
         const results = await w.axe!.run(w.document, { runOnly: { type: "tag", values: AXE_TAGS } });
         const unexpected = results.violations.filter((v) => !known.includes(v.id));
         expect(unexpected, `axe violations:\n${format(unexpected)}`).to.have.length(0);
@@ -80,7 +97,21 @@ export const tesseraA11y = {
         type Frame = { id: string; url: string };
         type FT = { frame: Frame; childFrames?: FT[] };
         const walk = (n: FT): Frame[] => [n.frame, ...(n.childFrames ?? []).flatMap(walk)];
-        const aut = walk((t as { frameTree: FT }).frameTree).find((f) => f.url === href);
+        // Cypress may report the AUT location with a trailing slash / query
+        // that the frame tree entry spells differently — compare by
+        // origin+pathname, not exact string equality (robot-review
+        // 4545231961 / 4545251221).
+        const normalized = (u: string): string => {
+          try {
+            const parsed = new URL(u);
+            return parsed.origin + parsed.pathname;
+          } catch {
+            return u;
+          }
+        };
+        const aut = walk((t as { frameTree: FT }).frameTree).find(
+          (f) => normalized(f.url) === normalized(href),
+        );
         expect(aut, `AUT frame for ${href}`).to.not.eq(undefined);
         return cdp("Accessibility.getFullAXTree", { frameId: aut!.id });
       })

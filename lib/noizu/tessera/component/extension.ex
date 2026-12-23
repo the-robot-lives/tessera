@@ -954,7 +954,12 @@ defmodule Noizu.Tessera.Component.Extension do
 
   def check_pin!(base_version, requirement, env) when is_binary(requirement) do
     base = base_version || @default_extension_api
-    normalized = normalize_requirement!(requirement, env)
+
+    normalized =
+      case normalize_requirement(requirement) do
+        {:ok, req} -> req
+        :error -> raise_bad_requirement!(requirement, env)
+      end
 
     unless Version.match?(base, normalized) do
       base_major = major_of(base)
@@ -991,20 +996,20 @@ defmodule Noizu.Tessera.Component.Extension do
   end
 
   # Elixir's Version understands "~> x.y" / exact, not npm's caret. "^x.y.z"
-  # (>= x.y.z, < (x+1).0.0) normalizes to "~> x.y".
-  defp normalize_requirement!("^" <> rest, env) do
+  # (>= x.y.z, < (x+1).0.0) normalizes to "~> x.y"; a major-only caret "^1"
+  # normalizes to "~> 1.0". SHARED with `Mix.Tasks.Tessera.Manifest`, whose
+  # manifest-time re-check (§8.4) must never drift from the compile-time
+  # semantics here.
+  @doc false
+  def normalize_requirement("^" <> rest) do
     case String.split(rest, ".") do
-      [major, minor | _] -> "~> #{major}.#{minor}"
-      _ -> raise_bad_requirement!(rest, env)
+      [major, minor | _] -> Version.parse_requirement("~> #{major}.#{minor}")
+      [major] -> Version.parse_requirement("~> #{major}.0")
+      _ -> :error
     end
   end
 
-  defp normalize_requirement!(requirement, env) do
-    case Version.parse_requirement(requirement) do
-      {:ok, _} -> requirement
-      :error -> raise_bad_requirement!(requirement, env)
-    end
-  end
+  def normalize_requirement(requirement), do: Version.parse_requirement(requirement)
 
   defp raise_bad_requirement!(requirement, env) do
     raise CompileError,

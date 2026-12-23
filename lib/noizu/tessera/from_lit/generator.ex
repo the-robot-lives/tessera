@@ -102,20 +102,30 @@ defmodule Noizu.Tessera.FromLit.Generator do
   end
 
   defp plan_render(shape, true, known) do
-    with %{"template" => raw} <- shape["render"],
-         %{markup: markup} = converted when markup != "" <- Render.convert(raw, Map.new(known)) do
-      warnings =
-        Enum.map(converted.todos, fn t ->
-          "render(): #{t.reason} — `#{t.snippet}` left as a TODO marker in the template"
-        end)
+    with %{"template" => raw} <- shape["render"] do
+      case Render.convert(raw, Map.new(known)) do
+        %{markup: markup} = converted when markup != "" ->
+          {converted, render_warnings(converted)}
 
-      {converted, warnings}
+        converted ->
+          # Keep the diagnostics even when NOTHING converted: a fully
+          # unsupported render body must not be reported as "no conversion
+          # needed" — the todos ARE the porting instructions
+          # (robot-review 4545471204).
+          {nil, render_warnings(converted)}
+      end
     else
       _ -> {nil, []}
     end
   end
 
   defp plan_render(_shape, false, _known), do: {nil, []}
+
+  defp render_warnings(converted) do
+    Enum.map(converted.todos, fn t ->
+      "render(): #{t.reason} — `#{t.snippet}` left as a TODO marker in the template"
+    end)
+  end
 
   defp plan_property(prop, _tag) do
     original = prop["name"]
@@ -345,8 +355,13 @@ defmodule Noizu.Tessera.FromLit.Generator do
     {plain, interpolated} =
       Enum.split_with(shape["styles"] || [], fn css -> not String.contains?(css, "${") end)
 
+    # `"""` in a ~CSS heredoc risks terminating the sigil body early
+    # (heredoc terminator at line start) — refuse loudly instead of emitting
+    # a non-compiling component (robot-review 4545471208).
+    {safe, unsafe} = Enum.split_with(plain, fn css -> not String.contains?(css, ~s(""")) end)
+
     lines =
-      Enum.flat_map(plain, fn css ->
+      Enum.flat_map(safe, fn css ->
         ["", "  styles(~CSS\"\"\""] ++ indent_block(dedent(css)) ++ ["  \"\"\")"]
       end)
 
@@ -356,6 +371,15 @@ defmodule Noizu.Tessera.FromLit.Generator do
         else: [
           "static styles with ${...} interpolation not carried into the `styles` DSL — port by hand"
         ]
+
+    warnings =
+      if unsafe == [],
+        do: warnings,
+        else:
+          warnings ++
+            [
+              "static styles contain a triple-quote sequence and cannot be embedded in a ~CSS heredoc — port by hand"
+            ]
 
     {warnings, lines}
   end
@@ -369,7 +393,18 @@ defmodule Noizu.Tessera.FromLit.Generator do
       end)
 
     template_lines =
-      ["", "  template(~TSR\"\"\""] ++ indent_block(render.markup) ++ ["  \"\"\")"]
+      if String.contains?(render.markup, ~s(""")) do
+        # `"""` in a ~TSR heredoc risks terminating the sigil body early
+        # (heredoc terminator at line start) — refuse the template with a
+        # TODO comment instead of emitting a non-compiling component
+        # (robot-review 4545471208).
+        [
+          "  # TODO(tessera.from_lit): converted markup contains a triple-quote sequence " <>
+            "and cannot be embedded in a ~TSR heredoc — port the template by hand"
+        ]
+      else
+        ["", "  template(~TSR\"\"\""] ++ indent_block(render.markup) ++ ["  \"\"\")"]
+      end
 
     action_lines =
       Enum.flat_map(render.actions, fn name ->

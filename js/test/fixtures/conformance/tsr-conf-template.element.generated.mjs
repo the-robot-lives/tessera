@@ -66,7 +66,7 @@ class TsrConfTemplate extends TesseraElement(LitElement, contract, {state: ["fla
 
   render() {
     return html`<div data-cy="conf-template-root" title="${__t(this.label)}">
-  <input data-cy="conf-template-input" .value="${__t(this.label)}"></input>
+  <input data-cy="conf-template-input" .value=${__t(this.label)}>
   <span data-cy="conf-template-flag">${(this.flag) ? html`ON` : html`OFF`}</span>
   <button type="button" data-cy="conf-template-toggle" @click=${(ev) => this.__tesseraRunAction("toggle_flag", {}, ev)}>flag</button>
   <ul data-cy="conf-template-list">${(this.items ?? []).map((item) => html`<li class="item">${__t(item)}</li>`)}</ul>

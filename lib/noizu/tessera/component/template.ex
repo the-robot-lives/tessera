@@ -44,7 +44,7 @@ defmodule Noizu.Tessera.Component.Template do
   Tree shape:
 
       {:element, tag, attrs, children} | {:text, s} | {:expr, ast}
-      {:if, ast, children, else_children} | {:for, var, coll_ast, children}
+      {:if, ast, children, else_children} | {:for, var, coll_ast, children, key_ast | nil}
       {:fragment, children}
 
   `to_lit_render/2` emits a Lit `render()` body as nested `html` template
@@ -196,7 +196,7 @@ defmodule Noizu.Tessera.Component.Template do
 
   defp holo_token({:block_start, {"for", expr}}) do
     case for_pattern(strip_braces(expr)) do
-      {:ok, {var, coll}} -> {:ok, {:for_start, var, coll}}
+      {:ok, {var, coll, key}} -> {:ok, {:for_start, var, coll, key}}
       {:error, msg} -> {:error, msg}
     end
   end
@@ -369,14 +369,15 @@ defmodule Noizu.Tessera.Component.Template do
   # `{%for item <- @items, key: item.id}` (lit-parity #63, BoE need #2), which
   # lowers to Lit's `repeat` directive so reorders MOVE existing DOM nodes
   # instead of re-rendering them. A keyed loop carries its collection as
-  # `{:tessera_keyed, coll, key}`; nothing downstream inspects coll otherwise.
+  # instead of re-rendering them. The key AST travels in the node tuple, not
+  # in the collection position; nothing downstream inspects coll otherwise.
   defp for_pattern(expr_str) do
     case Code.string_to_quoted("[" <> expr_str <> "]") do
       {:ok, [{:<-, _, [{var, _, nil}, coll]}]} when is_atom(var) ->
-        {:ok, {var, coll}}
+        {:ok, {var, coll, nil}}
 
       {:ok, [{:<-, _, [{var, _, nil}, coll]}, {:key, key}]} when is_atom(var) ->
-        {:ok, {var, {:tessera_keyed, coll, key}}}
+        {:ok, {var, coll, key}}
 
       _ ->
         {:error,
@@ -419,7 +420,7 @@ defmodule Noizu.Tessera.Component.Template do
     case split_expr(rest, "", 0) do
       {:ok, expr, remaining} ->
         case for_pattern(String.trim(expr)) do
-          {:ok, {var, coll}} -> min_tokens(remaining, [{:for_start, var, coll} | acc])
+          {:ok, {var, coll, key}} -> min_tokens(remaining, [{:for_start, var, coll, key} | acc])
           {:error, msg} -> {:error, msg}
         end
 
@@ -635,7 +636,7 @@ defmodule Noizu.Tessera.Component.Template do
   @doc """
   Tree-ify the shared token stream. Frames: `{:elem, {tag, attrs, children}}`,
   `{:if, {ast, then, else}}`, `{:else, {ast, then, else}}`,
-  `{:for, {var, coll, children}}`. Top-level nodes accumulate in `top`.
+  # `{:for, {var, coll, key, children}}`. Top-level nodes accumulate in `top`.
   """
   # maximum {%region} nesting depth (brief 2d, DECIDED: exceed → CompileError)
   @max_region_depth 8
@@ -683,11 +684,11 @@ defmodule Noizu.Tessera.Component.Template do
   def treeify([:if_end | _], _stack, _top),
     do: {:error, "{/if} without a matching {%if}"}
 
-  def treeify([{:for_start, var, coll} | rest], stack, top),
-    do: treeify(rest, [{:for, {var, coll, []}} | stack], top)
+  def treeify([{:for_start, var, coll, key} | rest], stack, top),
+    do: treeify(rest, [{:for, {var, coll, key, []}} | stack], top)
 
-  def treeify([:for_end | rest], [{:for, {var, coll, children}} | stack], top),
-    do: push({:for, var, coll, Enum.reverse(children)}, stack, rest, top)
+  def treeify([:for_end | rest], [{:for, {var, coll, key, children}} | stack], top),
+    do: push({:for, var, coll, Enum.reverse(children), key}, stack, rest, top)
 
   # regions (brief 2d, §5.4) — {:region, {name, children}} frames; nesting is
   # allowed but capped: opening a 9th region fails compilation.
@@ -726,8 +727,8 @@ defmodule Noizu.Tessera.Component.Template do
   defp push(node, [{:else, {ast, then_c, else_c}} | stack], rest, top),
     do: treeify(rest, [{:else, {ast, then_c, [node | else_c]}} | stack], top)
 
-  defp push(node, [{:for, {var, coll, children}} | stack], rest, top),
-    do: treeify(rest, [{:for, {var, coll, [node | children]}} | stack], top)
+  defp push(node, [{:for, {var, coll, key, children}} | stack], rest, top),
+    do: treeify(rest, [{:for, {var, coll, key, [node | children]}} | stack], top)
 
   defp push(node, [{:region, {name, children}} | stack], rest, top),
     do: treeify(rest, [{:region, {name, [node | children]}} | stack], top)
@@ -747,6 +748,10 @@ defmodule Noizu.Tessera.Component.Template do
   defp node_js({:fragment, children}, ctx, opts),
     do: Enum.map_join(children, " ", &node_js(&1, ctx, opts))
 
+  # HTML void elements (HTML spec) take no closing tag — emitting `</input>`
+  # is invalid HTML even where browsers tolerate it.
+  @void_elements ~w(area base br col embed hr img input link meta param source track wbr)
+
   defp node_js({:element, tag, attrs, children}, ctx, opts) do
     attr_js =
       attrs
@@ -754,7 +759,12 @@ defmodule Noizu.Tessera.Component.Template do
       |> then(fn s -> if s == "", do: "", else: " " <> s end)
 
     children_js = Enum.map_join(children, "", &node_js(&1, ctx, opts))
-    "<#{tag}#{attr_js}>#{children_js}</#{tag}>"
+
+    if tag in @void_elements do
+      "<#{tag}#{attr_js}>"
+    else
+      "<#{tag}#{attr_js}>#{children_js}</#{tag}>"
+    end
   end
 
   defp node_js({:text, s}, _ctx, _opts), do: escape_lit_text(s)
@@ -782,7 +792,11 @@ defmodule Noizu.Tessera.Component.Template do
     "${(#{Expr.translate(ast, ctx)}) ? html`#{inner}` : html`#{else_inner}`}"
   end
 
-  defp node_js({:for, var, {:tessera_keyed, coll, key}, children}, ctx, opts) do
+  # The keyed loop is tagged by a 5-TUPLE node (`{:for, var, coll, children,
+  # key}`) — never by wrapping the collection — so a user expression that
+  # happens to be a `{:tessera_keyed, …}` tuple cannot be mis-lowered to
+  # `repeat` (lit-parity #63 review).
+  defp node_js({:for, var, coll, children, key}, ctx, opts) when key != nil do
     # keyed loop (lit-parity #63): Lit `repeat` — the key expression sees the
     # loop var, so `key: item.id` is translated in the inner ctx.
     inner_ctx = %{ctx | vars: MapSet.put(ctx.vars, var)}
@@ -792,7 +806,7 @@ defmodule Noizu.Tessera.Component.Template do
       "(#{var}) => html`#{inner}`)}"
   end
 
-  defp node_js({:for, var, coll, children}, ctx, opts) do
+  defp node_js({:for, var, coll, children, nil}, ctx, opts) do
     # the loop var is pattern-bound inside the callback — body expressions
     # (interpolations AND attribute expressions) may reference it
     inner_ctx = %{ctx | vars: MapSet.put(ctx.vars, var)}
@@ -891,7 +905,7 @@ defmodule Noizu.Tessera.Component.Template do
   defp collect_region_nodes({:if, _ast, then_c, else_c}, acc),
     do: Enum.reduce(then_c ++ else_c, acc, &collect_region_nodes/2)
 
-  defp collect_region_nodes({:for, _var, _coll, children}, acc),
+  defp collect_region_nodes({:for, _var, _coll, children, _key}, acc),
     do: Enum.reduce(children, acc, &collect_region_nodes/2)
 
   defp collect_region_nodes(_leaf, acc), do: acc
@@ -951,11 +965,41 @@ defmodule Noizu.Tessera.Component.Template do
     "#{name}=${#{Expr.translate(ast, ctx)}}"
   end
 
+  # Mixed text `.value={"a {@b}"}`: a dotted name with several parts is still
+  # a PROPERTY binding — lower to a property assignment with a JS string
+  # concatenation instead of the generic quoted-attribute emitter, which
+  # would emit a literal `.value="a …"` attribute (invalid lit-html).
+  defp attr_js({"." <> _ = name, {:parts, parts}}, ctx) do
+    # Drop empty text parts around expressions ("" + x + "") — keep at least
+    # the expression so `${…}` is never left empty (robot-review 4545147856).
+    parts =
+      if Enum.any?(parts, &match?({:expr, _}, &1)),
+        do: Enum.reject(parts, &match?({:text, ""}, &1)),
+        else: parts
+
+    inner =
+      Enum.map_join(parts, " + ", fn
+        {:text, s} ->
+          ~s("#{escape_js_string(s)}")
+
+        {:expr, e} ->
+          ast = if is_binary(e), do: to_ast(e, ctx), else: e
+          "__t(#{Expr.translate(ast, ctx)})"
+      end)
+
+    "#{name}=${#{inner}}"
+  end
+
   defp attr_js({name, {:parts, [{:expr, e}]}}, ctx) do
     ast = if is_binary(e), do: to_ast(e, ctx), else: e
 
     if directive_ast?(ast) do
-      "#{name}=${#{Expr.translate(ast, ctx)}}"
+      # live(expr) resets against the LIVE DOM PROPERTY, not the attribute —
+      # a plain `value={live(…)}` binding would set the attribute and the
+      # documented reset behaviour would silently fail. Rewrite to the
+      # dotted property form (lit-parity #67).
+      name_out = if live_directive?(ast), do: "." <> name, else: name
+      "#{name_out}=${#{Expr.translate(ast, ctx)}}"
     else
       "#{name}=\"${__t(#{Expr.translate(ast, ctx)})}\""
     end
@@ -973,6 +1017,19 @@ defmodule Noizu.Tessera.Component.Template do
       end)
 
     "#{name}=\"#{inner}\""
+  end
+
+  # live(expr) resets against the LIVE DOM PROPERTY (robot-review 4545147875)
+  # — a plain `value={live(…)}` binding sets the attribute and the documented
+  # reset behaviour silently fails. Rewritten to the dotted property form by
+  # the single-expr clause above (lit-parity #67).
+  defp live_directive?({:live, _, [_]}), do: true
+  defp live_directive?(_), do: false
+
+  # JS string escape for mixed-text property-binding text parts
+  # (robot-review 4545147856).
+  defp escape_js_string(s) do
+    s |> String.replace("\\", "\\\\") |> String.replace("\"", "\\\"")
   end
 
   # Binding sources arrive brace-stripped: ":increment" or ":increment, step: 1"
@@ -1082,7 +1139,11 @@ defmodule Noizu.Tessera.Component.Template do
   defp directive_ast?({:if_defined, _, [_]}), do: true
   defp directive_ast?({:live, _, [_]}), do: true
   defp directive_ast?({:unsafe_html, _, [_]}), do: true
-  defp directive_ast?({:guard, _, [_, _]}), do: true
+  # guard/2 is recognised as the directive ONLY in its documented form (list
+  # literal first argument) — a non-literal first argument falls through to
+  # the loud reserved-name error in Expr.translate/2 instead of the directive
+  # path claiming it (robot-review 4545171028).
+  defp directive_ast?({:guard, _, [deps, _]}) when is_list(deps), do: true
   defp directive_ast?({:nothing, _, ctx}) when is_atom(ctx), do: true
   defp directive_ast?(_), do: false
 

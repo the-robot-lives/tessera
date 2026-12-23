@@ -15,9 +15,21 @@ defmodule Noizu.Tessera.FromLit.Render do
   | `.prop=${…}`, `?attr=${…}`, `attr=${…}`, `attr="a ${…}"` | same shape, `{expr}` |
   | `classMap`, `styleMap`, `ifDefined`, `live`, `unsafeHTML`, `guard`, `nothing` | `class_map`, `style_map`, `if_defined`, `live`, `unsafe_html`, `guard`, `nothing` |
 
-  Operators `=== !== == != < <= > >= + - * / % && || ! ?:` and string/number/
+  Operators `=== !== == != < <= > >= + - * / % ! ?:` — `&&`/`||` and ambiguous
+  `+` are REFUSED (see the subset limits below) — and string/number/
   boolean/null literals, `x.length` (→ `Enum.count`), `.toUpperCase()` /
   `.toLowerCase()` / `.trim()` and untagged template literals translate too.
+
+  Subset limits (each refused loudly as a TODO, never silently miscompiled):
+  - JS truthy `&&`/`||` — Elixir `and`/`or` require booleans.
+  - JS `+` translates only when statically decidable: numeric literals add;
+    a string(-ish) literal on either side concatenates via `<>`.
+  - `===` maps to `==`: ported state is Elixir terms, so the JS
+    string-coercion class of `==` disappears entirely; `1` and `1.0` compare
+    equal, and a genuine strict-vs-loose distinction (integer vs float) needs
+    an explicit `is_integer`-style check in the ported code.
+  - `classMap`/`styleMap` only with inline object literals; `guard` only with
+    array-literal deps and value bodies (no `html` bodies).
 
   Nothing outside that subset is guessed: the construct is DROPPED from the
   markup and reported as a `todos` entry (`%{snippet, reason}`) which the
@@ -109,7 +121,7 @@ defmodule Noizu.Tessera.FromLit.Render do
   @spec convert(String.t(), %{optional(String.t()) => atom()}) :: result()
   def convert(inner, known) when is_binary(inner) do
     {parts, _} = tpl(inner <> "`", [], [])
-    ctx = %{known: known, scope: %{}, todos: [], actions: []}
+    ctx = %{known: known, scope: %{}, todos: [], actions: [], handlers: []}
     {markup, ctx} = convert_parts(parts, ctx)
 
     %{
@@ -264,7 +276,8 @@ defmodule Noizu.Tessera.FromLit.Render do
       try do
         case prefix do
           "@" ->
-            action = handler(ast)
+            {action, raw} = handler(ast)
+            ctx = track_handler(ctx, raw, action)
             {:ok, "$#{name}={:#{action}}", %{ctx | actions: [action | ctx.actions]}}
 
           p ->
@@ -278,8 +291,9 @@ defmodule Noizu.Tessera.FromLit.Render do
     end
   end
 
-  defp handler({:member, {:this}, n}), do: action_name(n)
-  defp handler({:call, {:member, {:member, {:this}, n}, "bind"}, [{:this}]}), do: action_name(n)
+  defp handler({:member, {:this}, n}), do: {action_name(n), n}
+  defp handler({:call, {:member, {:member, {:this}, n}, "bind"}, [{:this}]}),
+    do: {action_name(n), n}
 
   defp handler(_),
     do:
@@ -470,8 +484,45 @@ defmodule Noizu.Tessera.FromLit.Render do
 
   defp ex({:bin, op, l, r}, ctx) when op in ["===", "=="], do: bin("==", l, r, ctx)
   defp ex({:bin, op, l, r}, ctx) when op in ["!==", "!="], do: bin("!=", l, r, ctx)
-  defp ex({:bin, "&&", l, r}, ctx), do: bin("and", l, r, ctx)
-  defp ex({:bin, "||", l, r}, ctx), do: bin("or", l, r, ctx)
+
+  # JS truthiness has no Elixir equivalent: `and`/`or` require booleans, so a
+  # faithful-looking mapping would raise at runtime on default expressions.
+  # Refuse loudly (the unsupported → TODO path) instead.
+  defp ex({:bin, "&&", _, _}, _),
+    do:
+      throw(
+        {:unsupported,
+         "JS truthy `&&` — Elixir `and` requires booleans; rewrite with explicit comparisons"}
+      )
+
+  defp ex({:bin, "||", _, _}, _),
+    do:
+      throw(
+        {:unsupported,
+         "JS truthy `||` — Elixir `or` requires booleans; rewrite with explicit comparisons"}
+      )
+
+  # JS `+` is BOTH numeric addition and string concatenation; Elixir's are
+  # different operators. Decide only when it is statically decidable:
+  # numeric literals add, a string(-ish) literal on either side concatenates.
+  # Everything else is refused — a wrong silent guess raises at runtime in
+  # the generated component.
+  defp ex({:bin, "+", l, r}, ctx) do
+    cond do
+      numeric?(l) and numeric?(r) -> bin("+", l, r, ctx)
+      stringy?(l) or stringy?(r) -> bin("<>", l, r, ctx)
+      # `count + 1` idiom: a numeric literal pins the numeric reading — a
+      # wrongly typed value raises loudly at runtime, never silently concats
+      # (robot-review 4545471193).
+      numeric?(l) or numeric?(r) -> bin("+", l, r, ctx)
+      true ->
+        throw(
+          {:unsupported,
+           "JS `+` is ambiguous (add vs concat) on non-literal operands — port by hand"}
+        )
+    end
+  end
+
   defp ex({:bin, "%", l, r}, ctx), do: "rem(#{ex(l, ctx)}, #{ex(r, ctx)})"
   defp ex({:bin, "??", _, _}, _), do: throw({:unsupported, "nullish coalescing `??`"})
   defp ex({:bin, op, l, r}, ctx), do: bin(op, l, r, ctx)
@@ -505,7 +556,19 @@ defmodule Noizu.Tessera.FromLit.Render do
   defp ex({:call, {:ident, "styleMap"}, [arg]}, ctx), do: "style_map(" <> obj(arg, ctx) <> ")"
   defp ex({:call, {:ident, "ifDefined"}, [a]}, ctx), do: "if_defined(" <> ex(a, ctx) <> ")"
   defp ex({:call, {:ident, "live"}, [a]}, ctx), do: "live(" <> ex(a, ctx) <> ")"
-  defp ex({:call, {:ident, "unsafeHTML"}, [a]}, ctx), do: "unsafe_html(" <> ex(a, ctx) <> ")"
+
+  # unsafeHTML → unsafe_html is a faithful conversion of an XSS sink — keep
+  # the sink, but leave a TODO so the generated component says so out loud.
+  defp ex({:call, {:ident, "unsafeHTML"}, [a]}, ctx) do
+    ctx =
+      add_todo(
+        ctx,
+        "unsafeHTML(...)",
+        "converts to unsafe_html — an XSS sink by design; bind only trusted, sanitized markup"
+      )
+
+    "unsafe_html(" <> ex(a, ctx) <> ")"
+  end
 
   defp ex({:call, {:ident, "guard"}, [{:arr, deps}, {:arrow, [], body}]}, ctx) do
     if match?({:html, _}, body),
@@ -537,6 +600,15 @@ defmodule Noizu.Tessera.FromLit.Render do
   defp ex({:arrow, _, _}, _), do: throw({:unsupported, "arrow function in value position"})
   defp ex({:arr, _}, _), do: throw({:unsupported, "array literal outside guard()"})
   defp ex({:obj, _}, _), do: throw({:unsupported, "object literal outside classMap/styleMap"})
+
+  # JS `+` operand classification (robot-review 4545471193): only literal
+  # operands let the converter decide add-vs-concat; anything else is refused.
+  defp numeric?({:num, _}), do: true
+  defp numeric?({:neg, x}), do: numeric?(x)
+  defp numeric?(_), do: false
+  defp stringy?({:str, _}), do: true
+  defp stringy?({:tpl, _}), do: true
+  defp stringy?(_), do: false
 
   defp bin(op, l, r, ctx), do: "#{ex_p(l, ctx)} #{op} #{ex_p(r, ctx)}"
 
@@ -896,6 +968,25 @@ defmodule Noizu.Tessera.FromLit.Render do
   # ---------------------------------------------------------------------------
   # helpers
   # ---------------------------------------------------------------------------
+
+  # Two DISTINCT Lit handlers (`_save` / `save`) must not silently collapse
+  # into one tessera action — the second would overwrite the port stub.
+  defp track_handler(ctx, raw, action) do
+    case List.keyfind(ctx.handlers, action, 0) do
+      {^action, ^raw} ->
+        ctx
+
+      {^action, other} ->
+        throw(
+          {:unsupported,
+           "Lit handlers #{inspect(other)} and #{inspect(raw)} collapse to the same " <>
+             "tessera action `#{action}` — rename one of them"}
+        )
+
+      nil ->
+        %{ctx | handlers: [{action, raw} | ctx.handlers]}
+    end
+  end
 
   defp add_todo(ctx, js, reason) do
     snippet =

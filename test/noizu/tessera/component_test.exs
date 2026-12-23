@@ -1079,5 +1079,13 @@ defmodule Noizu.Tessera.ComponentTest do
         ug_js("<div>{guard(@note, @note)}</div>")
       end
     end
+
+    test "guard/2 is reserved: a non-literal-first call names the collision and the rename fix" do
+      assert_raise CompileError,
+                   ~r/guard\/2 is reserved by the template subset.*rename the helper/,
+                   fn ->
+                     ug_js("<div>{guard(@note, @note)}</div>")
+                   end
+    end
   end
 end

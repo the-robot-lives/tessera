@@ -92,8 +92,32 @@ manifests_source =
         # Repo-relative `file` so the committed fixture is identical on every
         # checkout/worktree and never leaks a local home path (TESSER-003).
         manifest = Spec.to_manifest_map(spec)
-        file = manifest["file"] && Path.relative_to(manifest["file"], File.cwd!())
-        {spec.tag, Map.put(manifest, "file", file)}
+
+        # `Path.relative_to/2` returns the ORIGINAL path when the base is not
+        # a prefix, so a run from outside the repo root would silently emit
+        # absolute local paths into the committed fixtures — fail loudly
+        # instead. Manifests without `file` pass through untouched (no
+        # nil-keyed entry).
+        manifest =
+          case manifest["file"] do
+            nil ->
+              manifest
+
+            path ->
+              case Path.relative_to(path, File.cwd!()) do
+                ^path ->
+                  Mix.raise(
+                    "generate_fixtures: manifest file #{inspect(path)} is not under the " <>
+                      "current working dir #{inspect(File.cwd!())} — run from the repo root " <>
+                      "so committed fixtures stay repo-relative"
+                  )
+
+                rel ->
+                  Map.put(manifest, "file", rel)
+              end
+          end
+
+        {spec.tag, manifest}
       end),
       pretty: true
     ) <>

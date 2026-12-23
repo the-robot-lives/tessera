@@ -217,7 +217,11 @@ export function loadHoloRuntime() {
     rt.defineElement("tsr-holo-conf-x21", "HoloKit.Components.Counter", ConfX21Element);
     // Harness seam: X-21's post-define registration must call the REAL
     // runtime extendElement (the bundle is an ESM import, not a global).
-    globalThis.__tesseraHoloRuntime = rt;
+    // Gated to Cypress runs — the runtime is an internal of the demo bundle
+    // and never leaks to real visitors.
+    if (typeof window !== "undefined" && window.Cypress) {
+      globalThis.__tesseraHoloRuntime = rt;
+    }
 
     registerEvents(["count-changed", "item-saved", "item-archived"]);
   })().catch((error) => {

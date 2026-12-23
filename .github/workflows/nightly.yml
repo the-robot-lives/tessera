@@ -98,7 +98,9 @@ jobs:
           mix tessera.bundles
           # Regenerate spike_kit's gitignored *.element.generated.mjs (a warm
           # _build cache skips the compile that writes them; see ci.yml).
-          mix deps.clean spike_kit --build && mix compile
+          # Explicit fail-fast guard, same as ci.yml: with errexit an
+          # unguarded `a && b` failure would only surface as a boot timeout.
+          mix deps.clean spike_kit --build && mix compile || exit 1
           nohup mix holo > /tmp/holo.log 2>&1 &
           for i in $(seq 1 120); do
             curl -sf -o /dev/null http://localhost:5586/ && exit 0
@@ -163,6 +165,11 @@ jobs:
           # SSR/DSD page (ssr_dsd.cy.ts): re-render from the CURRENT sources so
           # the committed page can't drift from Render / the Counter template.
           (cd demo/hologram_app && mix run --no-start priv/gen_ssr_page.exs)
+          # The regeneration only prevents drift if it FAILS when it happens:
+          # a dirty tree here means Render or the Counter template moved and
+          # the committed page was not refreshed in the same change.
+          git diff --exit-code -- demo/holo_element/ssr/index.html ||
+            { echo "::error::SSR page drifted from the committed demo/holo_element/ssr/index.html — re-run demo/hologram_app/priv/gen_ssr_page.exs and commit"; exit 1; }
           (cd demo/holo_element/react/vendor && npm ci --no-audit --no-fund)
           cd demo/holo_element
           nohup node serve.mjs > /tmp/holo-element.log 2>&1 &

@@ -65,7 +65,7 @@ class TsrConfLive extends TesseraElement(LitElement, contract, {state: ["draft",
 
   render() {
     return html`<div data-cy="conf-live-root">
-  <input data-cy="conf-live-input" .value=${live(this.draft)}></input>
+  <input data-cy="conf-live-input" .value=${live(this.draft)}>
   <span data-cy="conf-live-clears">${__t(this.clears)}</span>
 </div>`;
   }

@@ -452,9 +452,14 @@ export const cases = [
       expect(queued).to.equal(false);
       expect(warns.filter((w) => w.includes("already defined")).length).to.equal(1);
       // The warning names a sanctioned post-define path. onAction (§6.4) is
-      // the one both tiers share; Tier 1 also names behaviors (§6.5), and
-      // Tier 2, which has no behaviors API, names compiled takeover modules.
+      // the one both tiers share; Tier 1 ALSO names behaviors (§6.5, see
+      // priv/js/src/extend.mjs), while Tier 2, which has no behaviors API,
+      // names compiled takeover modules — keep that per-tier coverage here
+      // instead of weakening the shared assertion to the common denominator.
       expect(warns.some((w) => w.includes("onAction"))).to.equal(true);
+      if (!h.tag.startsWith("tsr-holo-")) {
+        expect(warns.some((w) => w.includes("behaviors"))).to.equal(true);
+      }
 
       // warn-once per tag: a second late registration stays silent
       h.win.console.warn = (m) => warns.push(String(m));

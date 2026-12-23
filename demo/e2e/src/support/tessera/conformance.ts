@@ -166,12 +166,26 @@ export function mount(spec: {fixture: string; attrs?: Record<string, string>}): 
           waitFor: makeWaitFor(win),
           nextEvent: makeNextEvent(win),
           settle,
-          extend: (mixin, opts) =>
-            (win as unknown as {__tesseraHoloRuntime: {extendElement: Function}}).__tesseraHoloRuntime.extendElement(
-              tag,
-              mixin,
-              opts,
-            ),
+          extend: (mixin, opts) => {
+            const rt = (
+              win as unknown as {__tesseraHoloRuntime?: {extendElement: Function}}
+            ).__tesseraHoloRuntime;
+            if (!rt || typeof rt.extendElement !== "function") {
+              throw new Error(
+                "conformance: __tesseraHoloRuntime seam missing on the AUT window — " +
+                  "holo_runtime_glue.js exposes it only under Cypress (test mode)",
+              );
+            }
+            const queued = rt.extendElement(tag, mixin, opts);
+            if (typeof queued !== "boolean") {
+              throw new TypeError(
+                "conformance: extendElement returned " +
+                  `${String(queued)} instead of a boolean — assert on the documented ` +
+                  "contract (true = queued pre-define, false = refused post-define)",
+              );
+            }
+            return queued;
+          },
         };
         // Init wait also rides the fence: the first render commits during
         // connectedCallback, so every case starts from a settled first render.

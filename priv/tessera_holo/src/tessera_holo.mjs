@@ -355,11 +355,15 @@ export function mountComponent(shadowRoot, moduleName, props = {}, options = {})
   // root emitted by Noizu.Tessera.Hologram.Render), ADOPT it instead of
   // appending a fresh one — the first patch then morphs the real server DOM
   // in place (node identity preserved) rather than leaving a dead duplicate.
-  // `options.hydrate: false` forces a from-scratch mount.
-  const serverHost = options.hydrate === false ? null : findServerHost(shadowRoot);
+  // `options.hydrate: false` forces a from-scratch mount: any server host
+  // still in the shadow root is REMOVED first, otherwise opting out against
+  // SSR markup leaves two mounted subtrees.
+  const serverHostFound = findServerHost(shadowRoot);
+  const serverHost = options.hydrate === false ? null : serverHostFound;
   const hostDiv = serverHost || document.createElement("div");
 
   if (!serverHost) {
+    if (serverHostFound) serverHostFound.remove();
     hostDiv.setAttribute("data-tessera-holo-host", "");
     shadowRoot.appendChild(hostDiv);
   }

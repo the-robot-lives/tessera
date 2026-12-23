@@ -53,6 +53,7 @@ defmodule Noizu.Tessera.Hologram.Render do
   """
   @spec element(module(), String.t(), map() | keyword(), keyword()) :: String.t()
   def element(module, tag, props \\ %{}, opts \\ []) when is_atom(module) and is_binary(tag) do
+    validate_tag!(tag)
     props = Map.new(props)
     inner = shadow_html(module, props, opts)
 
@@ -73,14 +74,18 @@ defmodule Noizu.Tessera.Hologram.Render do
   @spec shadow_html(module(), map(), keyword()) :: String.t()
   def shadow_html(module, props, opts \\ []) when is_atom(module) and is_map(props) do
     renderer = Module.concat([Hologram, Template, Renderer])
-    env = struct(Module.concat([Hologram, Template, Renderer, Env]))
-    server = struct(Module.concat([Hologram, Server]))
-    cid = Keyword.get(opts, :cid, "tssr_ssr")
 
+    # The :hologram guard MUST run before any Hologram struct is constructed:
+    # `struct(Hologram.Server)` on a host without :hologram raises an
+    # UndefinedFunctionError instead of the documented ArgumentError.
     unless Code.ensure_loaded?(renderer) do
       raise ArgumentError,
             "Noizu.Tessera.Hologram.Render needs the :hologram dependency (Tier-2 SSR)"
     end
+
+    env = struct(Module.concat([Hologram, Template, Renderer, Env]))
+    server = struct(Module.concat([Hologram, Server]))
+    cid = Keyword.get(opts, :cid, "tssr_ssr")
 
     props_dom =
       Enum.map(props, fn {k, v} -> {to_string(k), [expression: {v}]} end) ++
@@ -136,7 +141,28 @@ defmodule Noizu.Tessera.Hologram.Render do
   defp render_attrs(attrs) do
     attrs
     |> Enum.sort()
-    |> Enum.map_join(fn {k, v} -> " #{k}=\"#{escape(to_string(v))}\"" end)
+    |> Enum.map_join(fn {k, v} -> " #{validate_attr_name!(k)}=\"#{escape(to_string(v))}\"" end)
+  end
+
+  # Host-supplied tag/attribute names are interpolated into markup
+  # unescaped-by-design (values ARE escaped below), so they must be plain
+  # element names — anything else is either a typo or an injection attempt.
+  @safe_name_re ~r/^[A-Za-z][A-Za-z0-9_.:-]*$/
+
+  defp validate_tag!(tag) do
+    unless Regex.match?(@safe_name_re, tag) do
+      raise ArgumentError,
+            "tessera SSR: invalid element tag #{inspect(tag)} — must match #{inspect(@safe_name_re.source)}"
+    end
+  end
+
+  defp validate_attr_name!(name) do
+    unless Regex.match?(@safe_name_re, name) do
+      raise ArgumentError,
+            "tessera SSR: invalid attribute name #{inspect(name)} — must match #{inspect(@safe_name_re.source)}"
+    end
+
+    name
   end
 
   defp escape(value) do

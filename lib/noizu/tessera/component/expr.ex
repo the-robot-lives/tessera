@@ -240,14 +240,21 @@ defmodule Noizu.Tessera.Component.Expr do
 
   # guard([deps], expr) (lit-parity #66, BoE need #4): Lit `guard` re-evaluates
   # `expr` only when a dependency changes (identity check), so an expensive
-  # sub-template is skipped on unrelated re-renders.
+  # sub-template is skipped on unrelated re-renders. `guard/2` is RESERVED by
+  # the template subset: a call whose first argument is not a list literal is
+  # not lowered, and a local helper of that name collides with the directive —
+  # the error says so instead of blaming the directive shape
+  # (robot-review 4545171028).
   defp translate_expr({:guard, meta, [deps, body]}, ctx) do
     unless is_list(deps) do
       raise CompileError,
         file: ctx.file,
         line: meta[:line] || ctx.line || 0,
         description:
-          "tessera guard/2 takes a dependency LIST literal first: guard([@a, @b], expr)"
+          "tessera guard/2 takes a dependency LIST literal first: guard([@a, @b], expr). " <>
+            "guard/2 is reserved by the template subset — a local helper named guard/2 " <>
+            "whose first argument is not a list literal is NOT lowered; rename the helper " <>
+            "or use the directive form"
     end
 
     "guard(" <> translate_expr(deps, ctx) <> ", () => " <> translate_expr(body, ctx) <> ")"

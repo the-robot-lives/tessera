@@ -18,6 +18,7 @@ defmodule Mix.Tasks.Tessera.Manifest do
   use Mix.Task
 
   alias Noizu.Tessera.{Codegen, Registry}
+  alias Noizu.Tessera.Component.Extension
 
   @impl Mix.Task
   def run(_args) do
@@ -60,11 +61,28 @@ defmodule Mix.Tasks.Tessera.Manifest do
       api = spec.extension_api || Noizu.Tessera.Spec.default_extension_api()
       base_api = base_spec.extension_api || Noizu.Tessera.Spec.default_extension_api()
 
+      # A malformed stored pin (e.g. hand-edited manifest input) must not
+      # silently fall back to the major-only comparison — surface it.
+      if is_binary(spec.extension_api_pin) and
+           match?(:error, Extension.normalize_requirement(spec.extension_api_pin)) do
+        Mix.shell().warn(
+          "tessera: #{spec.tag} stores a MALFORMED extension_api_pin " <>
+            "#{inspect(spec.extension_api_pin)} — not a valid semver requirement; " <>
+            "fix or re-pin `use #{inspect(base)}, extension_api: …` (§8.4). " <>
+            "Falling back to the MAJOR-only comparison."
+        )
+      end
+
       if pin_unsatisfied?(spec.extension_api_pin, api, base_api) do
         Mix.shell().warn(
           "tessera: #{spec.tag} declares extension_api #{inspect(api)} but its base " <>
             "#{inspect(base)} declares #{inspect(base_api)} — pin unsatisfied at manifest " <>
-            "time (§8.4); recompile or re-pin `use #{inspect(base)}, extension_api: …`. " <>
+            "time (§8.4)" <>
+            if(is_binary(spec.extension_api_pin),
+              do: " (stored requirement: #{inspect(spec.extension_api_pin)})",
+              else: ""
+            ) <>
+            "; recompile or re-pin `use #{inspect(base)}, extension_api: …`. " <>
             "Warning only — failing here is host policy."
         )
       end
@@ -76,25 +94,14 @@ defmodule Mix.Tasks.Tessera.Manifest do
   # §8.4 (owner decision 2026-11-12): a pinned module stores its requirement
   # string, so the check is a real Version.match? against the base's CURRENT
   # version — a vendor minor bump inside "~> 1.0" stays quiet, a major bump
-  # warns. Unpinned modules (or an unparsable base version) fall back to the
-  # MAJOR comparison of the inherited version.
+  # warns. Caret normalisation is SHARED with Extension.normalize_requirement/1
+  # so manifest-time checks cannot drift from the compile-time ones (§8.4).
+  # Unpinned modules (or an unparsable base version) fall back to the MAJOR
+  # comparison of the inherited version.
   @doc false
   def pin_unsatisfied?(pin, api, base_api) when is_binary(pin) do
-    # Same caret normalisation as Extension.check_pin!/3: "^1.2.0" ⇒ "~> 1.2".
-    requirement =
-      case pin do
-        "^" <> rest ->
-          case String.split(rest, ".") do
-            [major, minor | _] -> "~> #{major}.#{minor}"
-            _ -> pin
-          end
-
-        _ ->
-          pin
-      end
-
     with {:ok, version} <- Version.parse(base_api),
-         {:ok, req} <- Version.parse_requirement(requirement) do
+         {:ok, req} <- Extension.normalize_requirement(pin) do
       not Version.match?(version, req)
     else
       _ -> major(api) != major(base_api)

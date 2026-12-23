@@ -20,9 +20,17 @@
 /// <reference types="cypress" />
 import { tesseraA11y as a11y } from "../support/tessera/a11y";
 
-const PLAIN: string = Cypress.env("tsrPlainUrl") ?? "http://localhost:5587";
-const TIER2: string = Cypress.env("tsrTier2Url") ?? "http://localhost:5589";
-const HOLO: string = Cypress.env("tsrHoloUrl") ?? "http://localhost:5586";
+// A misconfigured CI variable must fail loudly at the navigation step, not
+// silently point every host at whatever page the runner is on — an empty
+// string env value is treated as unset (robot-review 4545231964).
+const fromEnv = (key: string, fallback: string): string => {
+  const raw: unknown = Cypress.env(key);
+  return typeof raw === "string" && raw.trim() !== "" ? raw : fallback;
+};
+
+const PLAIN: string = fromEnv("tsrPlainUrl", "http://localhost:5587");
+const TIER2: string = fromEnv("tsrTier2Url", "http://localhost:5589");
+const HOLO: string = fromEnv("tsrHoloUrl", "http://localhost:5586");
 
 /**
  * Waits until EVERY custom element matching `hostSelector` (not just the
