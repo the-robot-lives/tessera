@@ -209,8 +209,11 @@ defmodule Noizu.Tessera.Component do
     ]
 
   defp import_list(true),
-    # prop/2-3 come from Hologram.Component's import when Hologram is loaded.
+    # prop/2-3 are this module's mode-aware wrapper (hologram's prop macro is
+    # excluded from scope by hologram_asts/2, see below).
     do: [
+      prop: 2,
+      prop: 3,
       attr: 2,
       attr: 3,
       event: 1,
@@ -241,6 +244,11 @@ defmodule Noizu.Tessera.Component do
     [
       quote do
         use Hologram.Component
+        # Hologram 0.13 strictly validates prop opts and rejects tessera-only
+        # opts (json:, attribute:, reflect:) that used to ride along. Drop
+        # Hologram's prop from scope so the author-facing prop is the
+        # mode-aware wrapper below (same-module import replaces, not merges).
+        import Hologram.Component, except: [prop: 2, prop: 3, state: 2, state: 3]
         use Hologram.JS
         import Hologram.JS, only: [call: 2, js_import: 1, js_import: 2]
       end
@@ -256,13 +264,24 @@ defmodule Noizu.Tessera.Component do
     record_ast(:attr, name, type, opts, __CALLER__)
   end
 
-  # In Hologram mode the author-facing `prop` is Hologram.Component's macro
-  # (delegation by import); this module's own prop macro is imported only in
-  # spec-only mode (see import_list/1).
+  # Author-facing `prop` in BOTH modes: records the declaration into
+  # :tessera_props (contract source of truth), and in Hologram mode also
+  # delegates to Hologram.Component.prop with tessera-only opts (json:,
+  # attribute:, reflect:) stripped — hologram 0.13 rejects unknown opts.
+  # prop_entries/1 reads the json flag back out of :tessera_props.
   @doc false
   @spec prop(Macro.t(), Macro.t(), Macro.t()) :: Macro.t()
   defmacro prop(name, type, opts \\ []) do
-    record_ast(:prop, name, type, opts, __CALLER__)
+    if Adapter.available?() do
+      holo_opts = Keyword.drop(opts, [:json, :attribute, :reflect])
+
+      quote do
+        unquote(record_ast(:prop, name, type, opts, __CALLER__))
+        Hologram.Component.prop(unquote(name), unquote(type), unquote(holo_opts))
+      end
+    else
+      record_ast(:prop, name, type, opts, __CALLER__)
+    end
   end
 
   @doc false
@@ -307,7 +326,16 @@ defmodule Noizu.Tessera.Component do
   @doc false
   @spec state(Macro.t(), Macro.t(), Macro.t()) :: Macro.t()
   defmacro state(name, type, opts \\ []) do
-    record_ast(:state, name, type, opts, __CALLER__)
+    if Adapter.available?() do
+      holo_opts = Keyword.drop(opts, [:json, :attribute, :reflect])
+
+      quote do
+        unquote(record_ast(:state, name, type, opts, __CALLER__))
+        Hologram.Component.state(unquote(name), unquote(type), unquote(holo_opts))
+      end
+    else
+      record_ast(:state, name, type, opts, __CALLER__)
+    end
   end
 
   @doc false
@@ -1209,17 +1237,25 @@ defmodule Noizu.Tessera.Component do
     accumulated(env.module, :tessera_attrs) |> Enum.map(fn {_line, entry} -> entry end)
   end
 
-  # In Hologram mode the author's `prop` DSL went through Hologram's prop
-  # macro into Hologram's accumulator ({name, type, opts}); entries carrying a
+  # In Hologram mode the author's prop DSL now goes through this module's
+  # mode-aware prop wrapper (see prop/1 above): tessera_props accumulates the
+  # declaration (contract source of truth, incl. the json flag) and the
+  # wrapper delegates to Hologram's prop macro (hologram's own accumulator,
+  # {name, type, opts}) for runtime behavior. Entries carrying a
   # :tessera_origin opt are the attr/binding-prop declarations tessera itself
   # made and are excluded. In spec-only mode the author's prop DSL went
   # through this module's prop macro into :tessera_props.
   defp prop_entries(env) do
     if Adapter.available?() do
+      json_by_name =
+        accumulated(env.module, :tessera_props)
+        |> Map.new(fn {_line, entry} -> {entry.name, !!entry.json} end)
+
       accumulated(env.module, :__props__)
       |> Enum.reject(fn {_name, _type, opts} -> opts[:tessera_origin] end)
       |> Enum.map(fn {name, type, opts} ->
-        %{name: name, type: type, json: !!opts[:json], default: opts[:default], line: 0}
+        %{name: name, type: type, json: Map.get(json_by_name, name, false),
+          default: opts[:default], line: 0}
         |> put_property_opts(opts)
       end)
     else
