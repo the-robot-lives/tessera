@@ -143,11 +143,20 @@ defmodule Noizu.Tessera.Hologram.Standalone do
 
     # --- Hologram compiler pipeline, mirroring Mix.Tasks.Compile.Hologram ---
     ir_plt = Compiler.build_ir_plt(supervisor: sup)
+
+    # Hologram 0.13: the call graph builds and carries its own module info PLT.
     call_graph = Compiler.build_call_graph(ir_plt)
+    module_info_plt = CallGraph.module_info_plt(call_graph)
 
     # Must be computed before remove_manually_ported_mfas/1 strips the
     # Task.await/1 vertex (verbatim upstream ordering).
     async_mfas = CallGraph.list_async_mfas(call_graph)
+
+    # Hologram 0.13 takes an async-sets map; waiting copies are a chunked-build
+    # feature and a standalone build ships none. Encoded helpers fill the
+    # encode PLT lazily while the scripts render.
+    async_sets = %{copy_mfas: MapSet.new(), mfas: async_mfas}
+    encode_plt = Hologram.Commons.PLT.start()
 
     cg_runtime =
       call_graph
@@ -155,28 +164,37 @@ defmodule Noizu.Tessera.Hologram.Standalone do
       |> CallGraph.remove_manually_ported_mfas()
 
     page_modules = Enum.map(stubs.pages, & &1.module)
-    Compiler.validate_page_modules(page_modules)
+    Compiler.validate_page_modules(page_modules, module_info_plt)
 
-    runtime_mfas = CallGraph.list_runtime_mfas(cg_runtime, page_modules)
+    runtime_mfas = CallGraph.list_runtime_mfas(cg_runtime)
     cg_pages = CallGraph.remove_runtime_mfas!(cg_runtime, runtime_mfas)
 
-    graph = CallGraph.get_graph(cg_pages)
+    # Hologram 0.13 folds the server-callback handling into the per-page MFA
+    # listing itself, and derives page ref names from the page's own IR — the
+    # standalone server_callback_analysis pass (and its templatables map) is
+    # gone in this version.
+    mfas_by_page =
+      page_modules
+      |> Compiler.list_mfas_by_page(cg_pages)
+      |> Map.new()
 
-    # Upstream passes ALL pages + ALL components here; list_page_mfas looks
-    # up every templatable it extracts from the page's reachable set (the
-    # layout included), so the map must at least cover the stub layout too.
-    templatables = Enum.uniq(page_modules ++ [stubs.layout] ++ components)
+    app_versions = Compiler.build_app_versions(call_graph)
 
-    server_callback_analysis =
-      CallGraph.server_callback_analysis_by_templatable(graph, templatables)
-
-    # --- runtime entry    # --- runtime entry -------------------------------------------------------
+    # --- runtime entry -------------------------------------------------------
     manual_imports = manually_ported_imports(paths)
     manual_body = manually_ported_body(paths)
 
     runtime_entry =
       runtime_mfas
-      |> Compiler.build_runtime_js(ir_plt, async_mfas, paths.js_dir)
+      |> Compiler.build_runtime_js(
+        ir_plt,
+        encode_plt,
+        async_sets,
+        app_versions,
+        js_dir: paths.js_dir,
+        module_info_plt: module_info_plt,
+        subsystems: []
+      )
       |> build_runtime_entry(manual_imports, manual_body, ctx)
 
     IO.puts("[tessera-holo] runtime entry built")
@@ -186,12 +204,12 @@ defmodule Noizu.Tessera.Hologram.Standalone do
       Enum.map(Enum.zip(components, stubs.pages), fn {component, page} ->
         page_js =
           Compiler.build_page_js(
-            page.module,
-            cg_pages,
+            Map.fetch!(mfas_by_page, page.module),
             ir_plt,
-            async_mfas,
-            server_callback_analysis,
-            paths.js_dir
+            encode_plt,
+            async_sets,
+            js_dir: paths.js_dir,
+            module_info_plt: module_info_plt
           )
 
         {defs_entry, manifest} = build_component_entry(component, page_js, ctx)
@@ -430,10 +448,19 @@ defmodule Noizu.Tessera.Hologram.Standalone do
   # Extracts the body of Hologram.#defineManuallyPortedFunctions verbatim
   # (brace-balanced) so the shim registers the same ~33 manually ported
   # functions the upstream runtime would.
+  #
+  # Hologram 0.13 moved the manually ported functions into the data layer
+  # (assets/js/data_layer.mjs) — a build without a data layer never defines
+  # them ($.dataLayer?.defineManuallyPortedFunctions() is a no-op). A
+  # standalone build ships no data layer, so with the 0.13 layout the body
+  # is empty by design.
   defp manually_ported_body(paths) do
     source = File.read!(Path.join(paths.js_dir, "hologram.mjs"))
-    [_, rest] = :binary.split(source, @manual_fn_anchor)
-    balance_braces(rest, 1, "")
+
+    case :binary.split(source, @manual_fn_anchor) do
+      [_, rest] -> balance_braces(rest, 1, "")
+      [_] -> ""
+    end
   end
 
   defp balance_braces(<<c::utf8, rest::binary>>, depth, acc) do
@@ -824,8 +851,21 @@ defmodule Noizu.Tessera.Hologram.Standalone do
       assets_dir: assets_dir,
       js_dir: Path.join(assets_dir, "js"),
       node_modules: node_modules,
-      esbuild: Path.join([node_modules, ".bin", "esbuild"])
+      esbuild: hologram_esbuild!(node_modules)
     }
+  end
+
+  # Hologram 0.13 stopped shipping assets/package.json — the framework installs
+  # esbuild itself under its _build priv tree, so
+  # deps/hologram/assets/node_modules/.bin/esbuild no longer exists. Resolve the
+  # binary exactly like Mix.Tasks.Compile.Hologram does (installing on demand);
+  # the .bin fallback covers pins older than the resolver module.
+  defp hologram_esbuild!(node_modules) do
+    if function_exported?(Hologram.Compiler.Esbuild, :install!, 1) do
+      Hologram.Compiler.Esbuild.install!(Hologram.Reflection.esbuild_dir())
+    else
+      Path.join([node_modules, ".bin", "esbuild"])
+    end
   end
 
   defp priv_src_dir do

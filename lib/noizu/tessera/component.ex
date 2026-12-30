@@ -1251,12 +1251,34 @@ defmodule Noizu.Tessera.Component do
         accumulated(env.module, :tessera_props)
         |> Map.new(fn {_line, entry} -> {entry.name, !!entry.json} end)
 
+      # tessera-only opts (attribute:, reflect:) ride on the tessera_props
+      # entry — hologram's __props__ no longer carries them (the 0.13-aware
+      # wrapper strips them before delegating; hologram rejects unknown opts).
+      tessera_by_name =
+        accumulated(env.module, :tessera_props)
+        |> Map.new(fn {_line, entry} -> {entry.name, entry} end)
+
       accumulated(env.module, :__props__)
       |> Enum.reject(fn {_name, _type, opts} -> opts[:tessera_origin] end)
       |> Enum.map(fn {name, type, opts} ->
-        %{name: name, type: type, json: Map.get(json_by_name, name, false),
-          default: opts[:default], line: 0}
-        |> put_property_opts(opts)
+        t_entry = Map.get(tessera_by_name, name)
+
+        t_opts =
+          if t_entry,
+            do:
+              Enum.reject([attribute: t_entry[:attribute], reflect: t_entry[:reflect]], fn {_k, v} ->
+                is_nil(v)
+              end),
+            else: []
+
+        %{
+          name: name,
+          type: type,
+          json: Map.get(json_by_name, name, false),
+          default: opts[:default],
+          line: 0
+        }
+        |> put_property_opts(Keyword.merge(t_opts, opts))
       end)
     else
       accumulated(env.module, :tessera_props)
