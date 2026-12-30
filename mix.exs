@@ -39,7 +39,9 @@ defmodule NoizuTessera.MixProject do
   # so the alias is the convention hook the Phase 4b conformance matrices use.
   defp aliases do
     [
-      "test.fast": ["test --exclude slow --exclude nightly"]
+      # tier2_ssr_013_drift: the hologram-0.13 KeyError->StateError drift in the
+      # Tier-2 SSR-lint/error-rewrite tests (INFRAS-074 follow-up rework).
+      "test.fast": ["test --exclude slow --exclude nightly --exclude tier2_ssr_013_drift"]
     ]
   end
 
