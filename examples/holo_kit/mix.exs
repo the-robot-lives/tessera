@@ -19,7 +19,7 @@ defmodule HoloKit.MixProject do
     [
       # Tier 2 spike package: components are ORDINARY Hologram components,
       # compiled by Hologram's own compiler via `mix tessera.compile_component`.
-      {:hologram, "~> 0.13.5"},
+      {:hologram, "~> 0.13.6"},
       # The tessera library (provides the compile task + the JS shim sources).
       {:noizu_tessera, path: "../../"}
     ]
