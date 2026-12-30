@@ -42,7 +42,7 @@ defmodule HologramDemo.MixProject do
       {:phoenix, "~> 1.8"},
       {:bandit, "~> 1.5"},
       {:jason, "~> 1.4"},
-      {:hologram, "~> 0.10.1"},
+      {:hologram, "~> 0.13.5"},
       # The tessera component packages under examples/ — which themselves
       # path-dep on the tessera library two levels up.
       {:persona_kit, path: "../../examples/persona_kit"},
