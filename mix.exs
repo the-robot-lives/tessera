@@ -70,7 +70,7 @@ defmodule NoizuTessera.MixProject do
         # the host as the only candidate. The code dependency is unchanged (our
         # adapter compiles against Hologram.Component); the host depends on
         # :hologram itself, which puts it in the release and starts it.
-        {:hologram, "~> 0.10.0", runtime: false, optional: true}
+        {:hologram, "~> 0.13.6", runtime: false, optional: true}
       end
 
     [
