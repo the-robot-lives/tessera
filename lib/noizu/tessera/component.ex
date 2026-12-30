@@ -1254,8 +1254,13 @@ defmodule Noizu.Tessera.Component do
       accumulated(env.module, :__props__)
       |> Enum.reject(fn {_name, _type, opts} -> opts[:tessera_origin] end)
       |> Enum.map(fn {name, type, opts} ->
-        %{name: name, type: type, json: Map.get(json_by_name, name, false),
-          default: opts[:default], line: 0}
+        %{
+          name: name,
+          type: type,
+          json: Map.get(json_by_name, name, false),
+          default: opts[:default],
+          line: 0
+        }
         |> put_property_opts(opts)
       end)
     else

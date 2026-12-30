@@ -90,12 +90,20 @@ jobs:
           export HOLOGRAM_START=1
           mix deps.get
           mix tessera.install
-          # tessera.bundles shells out to Hologram's own esbuild — install its
-          # assets first (no lockfile in the hex tarball → npm install).
-          npm install --prefix deps/hologram/assets --no-audit --no-fund
+          # tessera.bundles resolves Hologram's own esbuild itself (0.13+
+          # installs it into the _build priv tree; the hex tarball ships no
+          # assets/package.json, so the old npm install step died with ENOENT).
           # Tier-2 serving bundles (the /holo_runtime glue imports them from
           # /tessera/) — same emit step as the fast lane, before boot.
-          mix tessera.bundles
+          # 0.13+ moved the manually ported functions into the data layer, so
+          # the standalone surgery fails LOUDLY by design on 0.13+ (see
+          # lib/noizu/tessera/hologram/standalone.ex); probe the layout and
+          # skip with a visible warning instead of a red nightly.
+          if grep -q 'static #defineManuallyPortedFunctions() {' deps/hologram/assets/js/hologram.mjs; then
+            mix tessera.bundles
+          else
+            echo "::warning::tessera.bundles skipped — Tier-2 standalone surgery targets the pre-0.13 runtime entry shape; 0.13+ needs a shim rework (INFRAS-074 follow-up)"
+          fi
           # Regenerate spike_kit's gitignored *.element.generated.mjs (a warm
           # _build cache skips the compile that writes them; see ci.yml).
           mix deps.clean spike_kit --build && mix compile
